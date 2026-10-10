@@ -1,0 +1,1202 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Land Parcel GIS - Synthetic Cadastral Map</title>
+
+    <!-- Leaflet -->
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+
+    <!-- Leaflet Draw -->
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css"
+    />
+
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        font-family: Arial, sans-serif;
+        background: #050608;
+        color: #e9edf2;
+        overflow: hidden;
+      }
+
+      body {
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* ============================================================
+       HEADER
+       ============================================================ */
+
+      header {
+        height: 64px;
+        min-height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 22px;
+        background: #0c1015;
+        border-bottom: 1px solid #242b34;
+        z-index: 1000;
+      }
+
+      .header-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      header h1 {
+        margin: 0;
+        font-size: 20px;
+        color: #ffffff;
+      }
+
+      .mode-badge {
+        padding: 5px 9px;
+        border: 1px solid #39424d;
+        border-radius: 5px;
+        background: #151b22;
+        color: #aeb8c4;
+        font-size: 11px;
+        letter-spacing: 0.4px;
+      }
+
+      header span {
+        font-size: 12px;
+        color: #8d98a5;
+      }
+
+      /* ============================================================
+       MAP AREA
+       ============================================================ */
+
+      .gis-container {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        background: #050608;
+      }
+
+      #map {
+        width: 100%;
+        height: 100%;
+        background:
+          linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+          linear-gradient(
+            90deg,
+            rgba(255, 255, 255, 0.035) 1px,
+            transparent 1px
+          ),
+          #07090c;
+        background-size: 50px 50px;
+      }
+
+      /* Remove normal geographic tile appearance because this is
+       a synthetic cadastral coordinate space. */
+      .leaflet-container {
+        background: #07090c;
+        color: #e9edf2;
+        cursor: grab;
+      }
+
+      .leaflet-container:active {
+        cursor: grabbing;
+      }
+
+      /* ============================================================
+       SYNTHETIC MAP LABELS / LEGEND
+       ============================================================ */
+
+      .map-title {
+        position: absolute;
+        top: 16px;
+        left: 58px;
+        z-index: 700;
+        pointer-events: none;
+      }
+
+      .map-title strong {
+        display: block;
+        font-size: 14px;
+        color: #f3f5f7;
+      }
+
+      .map-title small {
+        color: #77818d;
+        font-size: 11px;
+      }
+
+      #legend {
+        position: absolute;
+        left: 58px;
+        bottom: 18px;
+        z-index: 700;
+        width: 190px;
+        padding: 12px;
+        border: 1px solid #28303a;
+        border-radius: 7px;
+        background: rgba(10, 13, 17, 0.94);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+        pointer-events: none;
+      }
+
+      #legend h3 {
+        margin: 0 0 8px;
+        font-size: 12px;
+        color: #e9edf2;
+      }
+
+      .legend-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 5px 0;
+        font-size: 11px;
+        color: #aeb7c1;
+      }
+
+      .legend-color {
+        width: 12px;
+        height: 12px;
+        border-radius: 2px;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+      }
+
+      /* ============================================================
+       PARCEL INFORMATION PANEL
+       ============================================================ */
+
+      #parcel-panel {
+        position: absolute;
+        top: 15px;
+        right: 15px;
+        width: 350px;
+        max-height: calc(100% - 30px);
+        overflow-y: auto;
+        padding: 16px;
+        background: rgba(12, 16, 21, 0.97);
+        border: 1px solid #2a323c;
+        border-radius: 8px;
+        box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
+        z-index: 1000;
+      }
+
+      #parcel-panel h2 {
+        margin: 0 0 13px;
+        font-size: 17px;
+        color: #ffffff;
+      }
+
+      .panel-subtitle {
+        margin: -6px 0 13px;
+        color: #7f8a96;
+        font-size: 11px;
+        line-height: 1.4;
+      }
+
+      .info-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 0;
+        border-bottom: 1px solid #20262d;
+        font-size: 12px;
+      }
+
+      .info-label {
+        color: #818c98;
+      }
+
+      .info-value {
+        font-weight: bold;
+        color: #e9edf2;
+        text-align: right;
+        word-break: break-word;
+      }
+
+      .status-value {
+        font-weight: bold;
+      }
+
+      .hint {
+        margin-top: 13px;
+        padding: 10px;
+        background: #11161c;
+        border: 1px solid #242c35;
+        border-radius: 6px;
+        color: #89939e;
+        font-size: 11px;
+        line-height: 1.5;
+      }
+
+      #geojson-output {
+        width: 100%;
+        min-height: 135px;
+        margin-top: 12px;
+        padding: 8px;
+        border: 1px solid #2a323c;
+        border-radius: 5px;
+        background: #080b0e;
+        color: #9eabb7;
+        font-family: Consolas, monospace;
+        font-size: 10px;
+        resize: vertical;
+      }
+
+      .status {
+        margin-top: 9px;
+        color: #89939e;
+        font-size: 11px;
+        line-height: 1.4;
+      }
+
+      #area-warning {
+        display: none;
+        margin-top: 9px;
+        padding: 9px;
+        background: #2b2410;
+        border: 1px solid #66551d;
+        border-radius: 6px;
+        color: #d9c16a;
+        font-size: 11px;
+        line-height: 1.45;
+      }
+
+      /* ============================================================
+       LEAFLET CONTROLS
+       ============================================================ */
+
+      .leaflet-control-zoom a,
+      .leaflet-draw-toolbar a {
+        background-color: #11161c !important;
+        color: #e9edf2 !important;
+        border-color: #303944 !important;
+      }
+
+      .leaflet-control-zoom a:hover,
+      .leaflet-draw-toolbar a:hover {
+        background-color: #1b222a !important;
+      }
+
+      .leaflet-control-attribution {
+        background: rgba(8, 11, 14, 0.85) !important;
+        color: #59636e !important;
+        font-size: 9px;
+      }
+
+      /* ============================================================
+       SYNTHETIC REGION LABEL
+       ============================================================ */
+
+      .region-label {
+        background: transparent;
+        border: none;
+        box-shadow: none;
+        color: #596572;
+        font-size: 11px;
+        font-weight: bold;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+      }
+
+      .region-label::before {
+        display: none;
+      }
+
+      /* ============================================================
+       MOBILE
+       ============================================================ */
+
+      @media (max-width: 800px) {
+        #parcel-panel {
+          width: calc(100% - 30px);
+          left: 15px;
+          right: 15px;
+          top: 15px;
+          max-height: 48%;
+        }
+
+        .map-title {
+          left: 55px;
+        }
+
+        #legend {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <header>
+      <div class="header-left">
+        <h1>Land Parcel GIS</h1>
+        <div class="mode-badge">SYNTHETIC CADASTRAL MODE</div>
+      </div>
+      <span>Prototype spatial visualization • V2</span>
+    </header>
+
+    <div class="gis-container">
+      <div id="map"></div>
+
+      <div class="map-title">
+        <strong>Synthetic Land Parcel Map</strong>
+        <small>Prototype coordinate space — not a real-world basemap</small>
+      </div>
+
+      <div id="legend">
+        <h3>Parcel Status</h3>
+
+        <div class="legend-row">
+          <div class="legend-color" style="background: #1f9d55"></div>
+          Available
+        </div>
+
+        <div class="legend-row">
+          <div class="legend-color" style="background: #2779ff"></div>
+          Government
+        </div>
+
+        <div class="legend-row">
+          <div class="legend-color" style="background: #e49a28"></div>
+          Allocated
+        </div>
+
+        <div class="legend-row">
+          <div class="legend-color" style="background: #9b59d0"></div>
+          Citizen Owned
+        </div>
+
+        <div class="legend-row">
+          <div class="legend-color" style="background: #d94b4b"></div>
+          Transfer / Request
+        </div>
+      </div>
+
+      <div id="parcel-panel">
+        <h2>Parcel Information</h2>
+
+        <div class="panel-subtitle">
+          Existing V2 land records are displayed as synthetic cadastral parcels.
+          No real-world map location is implied.
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Land ID</span>
+          <span class="info-value" id="land-id">—</span>
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Survey Number</span>
+          <span class="info-value" id="survey-number">—</span>
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Region</span>
+          <span class="info-value" id="region-id">—</span>
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Area</span>
+          <span class="info-value" id="area">—</span>
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Hectares</span>
+          <span class="info-value" id="hectares">—</span>
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Acres</span>
+          <span class="info-value" id="acres">—</span>
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Status</span>
+          <span class="info-value status-value" id="land-status">—</span>
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Owner</span>
+          <span class="info-value" id="owner">—</span>
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Synthetic X</span>
+          <span class="info-value" id="center-x">—</span>
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Synthetic Y</span>
+          <span class="info-value" id="center-y">—</span>
+        </div>
+
+        <div class="info-row">
+          <span class="info-label">Vertices</span>
+          <span class="info-value" id="vertices">—</span>
+        </div>
+
+        <div id="area-warning"></div>
+
+        <div class="hint">
+          <strong>Phase B-1</strong><br />
+          Existing database records are visualized first so their parcel
+          geometry can be reviewed before real parcel registration is connected.
+          Use the polygon tool on the left to test synthetic parcel creation.
+        </div>
+
+        <textarea
+          id="geojson-output"
+          readonly
+          placeholder="GeoJSON geometry will appear here..."
+        ></textarea>
+
+        <div class="status" id="coordinate-status">
+          Loading V2 land records...
+        </div>
+      </div>
+    </div>
+
+    <!-- Leaflet -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- Leaflet Draw -->
+    <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+
+    <script>
+      "use strict";
+
+      console.log("GIS SYNTHETIC MODE: script started");
+
+      /* ============================================================
+       1. SYNTHETIC MAP SETUP
+       ============================================================
+
+       We intentionally use Leaflet's simple coordinate system.
+
+       This is NOT WGS84.
+       It is a synthetic cadastral coordinate plane.
+
+       The visual parcel positions are derived from the existing
+       database latitude/longitude only to keep records consistently
+       separated on screen. They are NOT presented as real locations.
+       ============================================================ */
+
+      const MAP_WIDTH = 1000;
+      const MAP_HEIGHT = 700;
+
+      const map = L.map("map", {
+        crs: L.CRS.Simple,
+        minZoom: -2,
+        maxZoom: 4,
+        zoomControl: true,
+        attributionControl: true,
+      });
+
+      const mapBounds = [
+        [0, 0],
+        [MAP_HEIGHT, MAP_WIDTH],
+      ];
+
+      map.fitBounds(mapBounds);
+
+      /* ============================================================
+       2. LAYERS
+       ============================================================ */
+
+      const drawnItems = new L.FeatureGroup();
+      map.addLayer(drawnItems);
+
+      const existingLandLayer = new L.FeatureGroup();
+      map.addLayer(existingLandLayer);
+
+      const regionLayer = new L.FeatureGroup();
+      map.addLayer(regionLayer);
+
+      /* ============================================================
+       3. DRAW CONTROL
+       ============================================================ */
+
+      const drawControl = new L.Control.Draw({
+        edit: {
+          featureGroup: drawnItems,
+          remove: true,
+        },
+
+        draw: {
+          polygon: {
+            allowIntersection: false,
+            showArea: false,
+            shapeOptions: {
+              color: "#4da3ff",
+              weight: 2,
+              fillColor: "#2779ff",
+              fillOpacity: 0.28,
+            },
+          },
+
+          polyline: false,
+          rectangle: false,
+          circle: false,
+          circlemarker: false,
+          marker: false,
+        },
+      });
+
+      map.addControl(drawControl);
+
+      /* ============================================================
+       4. DOM ELEMENTS
+       ============================================================ */
+
+      const landIdElement = document.getElementById("land-id");
+      const surveyElement = document.getElementById("survey-number");
+      const regionElement = document.getElementById("region-id");
+      const areaElement = document.getElementById("area");
+      const hectaresElement = document.getElementById("hectares");
+      const acresElement = document.getElementById("acres");
+      const statusElement = document.getElementById("land-status");
+      const ownerElement = document.getElementById("owner");
+      const centerXElement = document.getElementById("center-x");
+      const centerYElement = document.getElementById("center-y");
+      const verticesElement = document.getElementById("vertices");
+      const areaWarningElement = document.getElementById("area-warning");
+      const geojsonOutput = document.getElementById("geojson-output");
+      const coordinateStatus = document.getElementById("coordinate-status");
+
+      /* ============================================================
+       5. STATUS COLORS
+       ============================================================ */
+
+      function getStatusStyle(land) {
+        const status = String(land.status || "").toUpperCase();
+        const ownerType = String(land.ownerType || "").toUpperCase();
+        const ownershipStatus = String(
+          land.ownershipStatus || "",
+        ).toUpperCase();
+
+        if (
+          status.includes("TRANSFER") ||
+          status.includes("PENDING") ||
+          ownershipStatus.includes("TRANSFER")
+        ) {
+          return {
+            color: "#d94b4b",
+            fillColor: "#d94b4b",
+          };
+        }
+
+        if (status.includes("ALLOCATED") || status.includes("ALLOT")) {
+          return {
+            color: "#e49a28",
+            fillColor: "#e49a28",
+          };
+        }
+
+        if (
+          ownerType.includes("CITIZEN") ||
+          ownershipStatus.includes("CITIZEN")
+        ) {
+          return {
+            color: "#9b59d0",
+            fillColor: "#9b59d0",
+          };
+        }
+
+        if (
+          ownerType.includes("GOVERNMENT") ||
+          String(land.currentOwnerId || "").toUpperCase() === "GOVERNMENT" ||
+          status.includes("GOVERNMENT")
+        ) {
+          return {
+            color: "#2779ff",
+            fillColor: "#2779ff",
+          };
+        }
+
+        return {
+          color: "#1f9d55",
+          fillColor: "#1f9d55",
+        };
+      }
+
+      /* ============================================================
+       6. HTML ESCAPE
+       ============================================================ */
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#039;");
+      }
+
+      /* ============================================================
+       7. RESET INFORMATION PANEL
+       ============================================================ */
+
+      function resetParcelInformation() {
+        landIdElement.textContent = "—";
+        surveyElement.textContent = "—";
+        regionElement.textContent = "—";
+        areaElement.textContent = "—";
+        hectaresElement.textContent = "—";
+        acresElement.textContent = "—";
+        statusElement.textContent = "—";
+        ownerElement.textContent = "—";
+        centerXElement.textContent = "—";
+        centerYElement.textContent = "—";
+        verticesElement.textContent = "—";
+
+        geojsonOutput.value = "";
+
+        areaWarningElement.style.display = "none";
+        areaWarningElement.innerHTML = "";
+
+        coordinateStatus.textContent = "No parcel selected.";
+      }
+
+      /* ============================================================
+       8. SYNTHETIC PARCEL GENERATION
+       ============================================================
+
+       Existing records have real-looking latitude/longitude values,
+       but they are synthetic test data.
+
+       We normalize their values into a local synthetic coordinate
+       plane. This preserves relative separation without pretending
+       that the points belong to real geography.
+       ============================================================ */
+
+      function createSyntheticLayout(lands) {
+        const valid = lands.filter((land) => {
+          return (
+            Number.isFinite(Number(land.latitude)) &&
+            Number.isFinite(Number(land.longitude))
+          );
+        });
+
+        if (valid.length === 0) {
+          return [];
+        }
+
+        const latitudes = valid.map((land) => Number(land.latitude));
+        const longitudes = valid.map((land) => Number(land.longitude));
+
+        const minLat = Math.min(...latitudes);
+        const maxLat = Math.max(...latitudes);
+        const minLng = Math.min(...longitudes);
+        const maxLng = Math.max(...longitudes);
+
+        const latRange = Math.max(maxLat - minLat, 0.0001);
+        const lngRange = Math.max(maxLng - minLng, 0.0001);
+
+        /*
+         * Keep a large margin around the synthetic dataset.
+         */
+        const marginX = 130;
+        const marginY = 100;
+
+        const usableWidth = MAP_WIDTH - marginX * 2;
+        const usableHeight = MAP_HEIGHT - marginY * 2;
+
+        /*
+         * Give parcels a visible size independent of geographic scale.
+         */
+        const baseWidth = Math.max(
+          72,
+          Math.min(125, usableWidth / Math.max(valid.length, 4)),
+        );
+
+        const baseHeight = Math.max(58, Math.min(90, baseWidth * 0.72));
+
+        return valid.map((land, index) => {
+          const lat = Number(land.latitude);
+          const lng = Number(land.longitude);
+
+          const normalizedX = (lng - minLng) / lngRange;
+          const normalizedY = (lat - minLat) / latRange;
+
+          const x = marginX + normalizedX * (usableWidth - baseWidth);
+          const y =
+            MAP_HEIGHT - marginY - normalizedY * (usableHeight - baseHeight);
+
+          /*
+           * Slight stagger prevents parcels with nearly identical
+           * synthetic coordinates from completely overlapping.
+           */
+          const colOffset = (index % 3) * 8;
+          const rowOffset = Math.floor(index / 3) * 5;
+
+          const finalX = Math.max(
+            25,
+            Math.min(MAP_WIDTH - baseWidth - 25, x + colOffset),
+          );
+
+          const finalY = Math.max(
+            25,
+            Math.min(MAP_HEIGHT - baseHeight - 25, y + rowOffset),
+          );
+
+          return {
+            land,
+            x: finalX,
+            y: finalY,
+            width: baseWidth,
+            height: baseHeight,
+          };
+        });
+      }
+
+      /* ============================================================
+       9. PARCEL GEOMETRY
+       ============================================================ */
+
+      function rectangleLatLngs(layoutItem) {
+        const x = layoutItem.x;
+        const y = layoutItem.y;
+        const w = layoutItem.width;
+        const h = layoutItem.height;
+
+        return [
+          [y, x],
+          [y, x + w],
+          [y + h, x + w],
+          [y + h, x],
+        ];
+      }
+
+      function calculateSyntheticArea(latlngs) {
+        /*
+       * Synthetic coordinate area.
+
+       This is deliberately labelled as synthetic. It is not m²
+       because CRS.Simple does not represent Earth distances.
+       */
+        if (!latlngs || latlngs.length < 3) {
+          return 0;
+        }
+
+        let area = 0;
+
+        for (let i = 0; i < latlngs.length; i++) {
+          const p1 = latlngs[i];
+          const p2 = latlngs[(i + 1) % latlngs.length];
+
+          area += p1.lng * p2.lat - p2.lng * p1.lat;
+        }
+
+        return Math.abs(area / 2);
+      }
+
+      function getSyntheticCenter(layer) {
+        return layer.getBounds().getCenter();
+      }
+
+      function polygonToSyntheticGeoJSON(layer) {
+        const latlngs = layer.getLatLngs()[0] || [];
+
+        const coordinates = latlngs.map((point) => [
+          Number(point.lng.toFixed(4)),
+          Number(point.lat.toFixed(4)),
+        ]);
+
+        if (coordinates.length > 0) {
+          const first = coordinates[0];
+          const last = coordinates[coordinates.length - 1];
+
+          if (first[0] !== last[0] || first[1] !== last[1]) {
+            coordinates.push([first[0], first[1]]);
+          }
+        }
+
+        return {
+          type: "Feature",
+          properties: {
+            coordinateSystem: "SYNTHETIC_CADASTRAL",
+          },
+          geometry: {
+            type: "Polygon",
+            coordinates: [coordinates],
+          },
+        };
+      }
+
+      /* ============================================================
+       10. DISPLAY DRAWN PARCEL
+       ============================================================ */
+
+      function displayDrawnParcel(layer) {
+        const latlngs = layer.getLatLngs()[0] || [];
+
+        if (latlngs.length < 3) {
+          resetParcelInformation();
+          return;
+        }
+
+        const area = calculateSyntheticArea(latlngs);
+        const center = getSyntheticCenter(layer);
+        const geojson = polygonToSyntheticGeoJSON(layer);
+
+        landIdElement.textContent = "NEW / UNSAVED";
+        surveyElement.textContent = "—";
+        regionElement.textContent = "—";
+
+        areaElement.textContent =
+          area.toLocaleString("en-IN", {
+            maximumFractionDigits: 2,
+          }) + " synthetic units²";
+
+        /*
+         * These conversions are intentionally NOT shown as hectares/acres
+         * because synthetic coordinates have no physical Earth scale.
+         */
+        hectaresElement.textContent = "N/A";
+        acresElement.textContent = "N/A";
+
+        statusElement.textContent = "DRAFT";
+        statusElement.style.color = "#4da3ff";
+
+        ownerElement.textContent = "—";
+
+        centerXElement.textContent = center.lng.toFixed(2);
+        centerYElement.textContent = center.lat.toFixed(2);
+
+        verticesElement.textContent = latlngs.length;
+
+        geojsonOutput.value = JSON.stringify(geojson, null, 2);
+
+        areaWarningElement.style.display = "block";
+        areaWarningElement.innerHTML =
+          "<strong>Synthetic geometry</strong><br>" +
+          "Area and coordinates are for prototype spatial modeling. " +
+          "They are not legal or real-world geographic measurements.";
+
+        coordinateStatus.textContent =
+          "Synthetic parcel captured. Ready for future land registration integration.";
+      }
+
+      /* ============================================================
+       11. DISPLAY EXISTING LAND
+       ============================================================ */
+
+      function displayExistingLand(land, layer) {
+        const latlngs = layer.getLatLngs()[0] || [];
+        const area = calculateSyntheticArea(latlngs);
+        const center = getSyntheticCenter(layer);
+
+        const status = String(land.status || "UNKNOWN").toUpperCase();
+        const style = getStatusStyle(land);
+
+        landIdElement.textContent = land.landId || "—";
+        surveyElement.textContent = land.surveyNumber || "—";
+        regionElement.textContent = land.regionId || "—";
+
+        areaElement.textContent =
+          land.parcelArea != null
+            ? `${land.parcelArea} ${land.areaUnit || ""}`.trim()
+            : `${area.toFixed(2)} synthetic units²`;
+
+        hectaresElement.textContent =
+          land.areaUnit && String(land.areaUnit).toUpperCase().includes("SQ")
+            ? "—"
+            : "—";
+
+        acresElement.textContent = "—";
+
+        statusElement.textContent = status;
+        statusElement.style.color = style.color;
+
+        ownerElement.textContent =
+          land.currentOwnerId || land.ownerType || "GOVERNMENT";
+
+        centerXElement.textContent = center.lng.toFixed(2);
+        centerYElement.textContent = center.lat.toFixed(2);
+
+        verticesElement.textContent = latlngs.length;
+
+        const geojson = polygonToSyntheticGeoJSON(layer);
+
+        geojson.properties = {
+          landId: land.landId || null,
+          surveyNumber: land.surveyNumber || null,
+          regionId: land.regionId || null,
+          status: land.status || null,
+          coordinateSystem: "SYNTHETIC_CADASTRAL",
+        };
+
+        geojsonOutput.value = JSON.stringify(geojson, null, 2);
+
+        areaWarningElement.style.display = "block";
+        areaWarningElement.innerHTML =
+          "<strong>Read-only Phase B-1 parcel</strong><br>" +
+          "This geometry is generated from the existing V2 test record. " +
+          "Registration/edit persistence will be connected in the next phase.";
+
+        coordinateStatus.textContent = `${land.landId || "Land parcel"} selected.`;
+      }
+
+      /* ============================================================
+       12. POPUP
+       ============================================================ */
+
+      function buildPopup(land) {
+        const status = land.status || "UNKNOWN";
+        const owner = land.currentOwnerId || land.ownerType || "GOVERNMENT";
+
+        return `
+        <div style="
+          min-width:220px;
+          color:#20242a;
+          font-family:Arial,sans-serif;
+          font-size:12px;
+        ">
+          <strong style="font-size:14px;">
+            ${escapeHtml(land.landId || "Land Parcel")}
+          </strong>
+
+          <hr>
+
+          <div><b>Survey:</b>
+            ${escapeHtml(land.surveyNumber || "-")}
+          </div>
+
+          <div><b>Area:</b>
+            ${escapeHtml(
+              `${land.parcelArea ?? "-"} ${land.areaUnit ?? ""}`.trim(),
+            )}
+          </div>
+
+          <div><b>Region:</b>
+            ${escapeHtml(land.regionId || "-")}
+          </div>
+
+          <div><b>Status:</b>
+            ${escapeHtml(status)}
+          </div>
+
+          <div><b>Owner:</b>
+            ${escapeHtml(owner)}
+          </div>
+
+          <hr>
+
+          <div style="color:#69737d;font-size:10px;">
+            Synthetic cadastral representation
+          </div>
+        </div>
+      `;
+      }
+
+      /* ============================================================
+       13. REGION VISUALIZATION
+       ============================================================ */
+
+      function addRegionLabels(layout) {
+        if (!layout.length) {
+          return;
+        }
+
+        const grouped = {};
+
+        layout.forEach((item) => {
+          const region = item.land.regionId || "REGION";
+          if (!grouped[region]) {
+            grouped[region] = [];
+          }
+          grouped[region].push(item);
+        });
+
+        Object.keys(grouped).forEach((region) => {
+          const items = grouped[region];
+
+          const avgX =
+            items.reduce((sum, item) => sum + item.x, 0) / items.length;
+
+          const avgY =
+            items.reduce((sum, item) => sum + item.y, 0) / items.length;
+
+          const label = L.marker([avgY - 28, avgX], {
+            interactive: false,
+            icon: L.divIcon({
+              className: "region-label",
+              html: escapeHtml(region),
+              iconSize: [120, 20],
+              iconAnchor: [60, 10],
+            }),
+          });
+
+          regionLayer.addLayer(label);
+        });
+      }
+
+      /* ============================================================
+       14. LOAD EXISTING V2 LAND RECORDS
+       ============================================================ */
+
+      async function loadExistingLandRecords() {
+        coordinateStatus.textContent =
+          "Loading V2 land records from backend...";
+
+        try {
+          const response = await fetch("http://localhost:3000/api/lands");
+
+          if (!response.ok) {
+            throw new Error(`Land API returned HTTP ${response.status}`);
+          }
+
+          const result = await response.json();
+
+          const lands = Array.isArray(result)
+            ? result
+            : Array.isArray(result.data)
+              ? result.data
+              : [];
+
+          console.log("GIS SYNTHETIC MODE: Existing land records:", lands);
+
+          existingLandLayer.clearLayers();
+          regionLayer.clearLayers();
+
+          const layout = createSyntheticLayout(lands);
+
+          layout.forEach((item) => {
+            const land = item.land;
+            const style = getStatusStyle(land);
+
+            const polygon = L.polygon(rectangleLatLngs(item), {
+              color: style.color,
+              weight: 2,
+              fillColor: style.fillColor,
+              fillOpacity: 0.35,
+            });
+
+            polygon.landRecord = land;
+
+            polygon.bindTooltip(escapeHtml(land.landId || "LAND"), {
+              permanent: true,
+              direction: "center",
+              className: "synthetic-parcel-label",
+              opacity: 0.95,
+            });
+
+            polygon.bindPopup(buildPopup(land));
+
+            polygon.on("click", function () {
+              displayExistingLand(land, polygon);
+            });
+
+            existingLandLayer.addLayer(polygon);
+          });
+
+          addRegionLabels(layout);
+
+          if (existingLandLayer.getLayers().length > 0) {
+            map.fitBounds(existingLandLayer.getBounds().pad(0.12));
+          } else {
+            map.fitBounds(mapBounds);
+          }
+
+          coordinateStatus.textContent = `${layout.length} existing land record(s) loaded from V2 in synthetic cadastral mode.`;
+
+          console.log(`GIS SYNTHETIC MODE: ${layout.length} parcels plotted.`);
+        } catch (error) {
+          console.error(
+            "GIS SYNTHETIC MODE: Failed to load land records:",
+            error,
+          );
+
+          coordinateStatus.textContent =
+            "Backend unavailable. Synthetic map is ready for manual parcel drawing.";
+
+          map.fitBounds(mapBounds);
+        }
+      }
+
+      /* ============================================================
+       15. NEW PARCEL CREATED
+       ============================================================ */
+
+      map.on(L.Draw.Event.CREATED, function (event) {
+        const layer = event.layer;
+
+        drawnItems.addLayer(layer);
+
+        displayDrawnParcel(layer);
+
+        const center = getSyntheticCenter(layer);
+
+        layer
+          .bindPopup(
+            `
+          <div style="
+            color:#20242a;
+            font-family:Arial,sans-serif;
+            font-size:12px;
+          ">
+            <strong>New Synthetic Land Parcel</strong>
+            <hr>
+            Synthetic X: ${center.lng.toFixed(2)}<br>
+            Synthetic Y: ${center.lat.toFixed(2)}<br>
+            Vertices: ${(layer.getLatLngs()[0] || []).length}
+          </div>
+        `,
+          )
+          .openPopup();
+      });
+
+      /* ============================================================
+       16. PARCEL EDITED
+       ============================================================ */
+
+      map.on(L.Draw.Event.EDITED, function (event) {
+        event.layers.eachLayer(function (layer) {
+          displayDrawnParcel(layer);
+        });
+      });
+
+      /* ============================================================
+       17. DELETE COMPLETE
+       ============================================================ */
+
+      map.on(L.Draw.Event.DELETESTOP, function () {
+        resetParcelInformation();
+
+        coordinateStatus.textContent =
+          "Ready for normal synthetic map browsing.";
+      });
+
+      /* ============================================================
+       18. MAP SIZE / INITIAL LOAD
+       ============================================================ */
+
+      window.addEventListener("load", function () {
+        setTimeout(async function () {
+          map.invalidateSize();
+
+          await loadExistingLandRecords();
+        }, 250);
+      });
+
+      console.log("GIS SYNTHETIC MODE: map initialized successfully");
+    </script>
+  </body>
+</html>

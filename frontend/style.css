@@ -1,0 +1,2356 @@
+/* ============================================================
+   BLOCKCHAIN LAND RECORD MANAGEMENT SYSTEM
+   V2 FRONTEND — MODERN LAND REGISTRY UI
+   ============================================================ */
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+:root {
+    --primary: #1769aa;
+    --primary-dark: #0d4775;
+    --primary-soft: #eaf4fb;
+
+    --land: #2f7d5b;
+    --land-soft: #edf8f2;
+
+    --gold: #b7791f;
+    --gold-soft: #fff8e8;
+
+    --success: #16803c;
+    --success-soft: #ecf8f0;
+
+    --danger: #c62828;
+    --danger-soft: #fff0f0;
+
+    --warning: #a15c00;
+    --warning-soft: #fff7e6;
+
+    --background: #f3f7fa;
+    --surface: #ffffff;
+    --surface-soft: #f8fafc;
+
+    --text: #17212b;
+    --text-soft: #526170;
+    --muted: #7b8794;
+
+    --border: #dce5ec;
+    --border-light: #e9eef3;
+
+    --shadow-sm: 0 2px 8px rgba(15, 45, 70, 0.05);
+    --shadow: 0 8px 24px rgba(15, 45, 70, 0.08);
+    --shadow-lg: 0 18px 45px rgba(15, 45, 70, 0.12);
+
+    --radius-sm: 8px;
+    --radius: 14px;
+    --radius-lg: 20px;
+}
+
+html {
+    scroll-behavior: smooth;
+}
+
+body {
+    min-height: 100vh;
+
+    font-family:
+        Inter,
+        "Segoe UI",
+        Arial,
+        Helvetica,
+        sans-serif;
+
+    background:
+        radial-gradient(
+            circle at 10% 0%,
+            rgba(23, 105, 170, 0.06),
+            transparent 30%
+        ),
+        radial-gradient(
+            circle at 90% 10%,
+            rgba(47, 125, 91, 0.05),
+            transparent 25%
+        ),
+        var(--background);
+
+    color: var(--text);
+    line-height: 1.5;
+}
+
+
+/* ============================================================
+   GENERAL
+   ============================================================ */
+
+button,
+input,
+select,
+textarea {
+    font: inherit;
+}
+
+button {
+    cursor: pointer;
+}
+
+.hidden {
+    display: none !important;
+}
+
+a {
+    color: var(--primary);
+    text-decoration: none;
+}
+
+a:hover {
+    text-decoration: underline;
+}
+
+
+/* ============================================================
+   TOP HEADER
+   ============================================================ */
+
+.topbar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+
+    min-height: 78px;
+
+    padding: 14px 32px;
+
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+
+    gap: 25px;
+
+    background:
+        linear-gradient(
+            135deg,
+            #ffffff 0%,
+            #f8fbfd 100%
+        );
+
+    border-bottom: 1px solid var(--border);
+
+    box-shadow:
+        0 3px 18px rgba(15, 45, 70, 0.07);
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+
+    min-width: 0;
+}
+
+.brand-mark {
+    width: 48px;
+    height: 48px;
+
+    flex-shrink: 0;
+
+    display: grid;
+    place-items: center;
+
+    border-radius: 14px;
+
+    background:
+        linear-gradient(
+            145deg,
+            var(--primary),
+            var(--primary-dark)
+        );
+
+    color: white;
+
+    font-weight: 800;
+    font-size: 15px;
+    letter-spacing: 1px;
+
+    box-shadow:
+        0 7px 18px rgba(23, 105, 170, 0.25);
+
+    position: relative;
+    overflow: hidden;
+}
+
+.brand-mark::after {
+    content: "";
+
+    position: absolute;
+
+    width: 28px;
+    height: 28px;
+
+    border: 1px solid rgba(255, 255, 255, 0.35);
+
+    border-radius: 50%;
+
+    transform: translate(12px, -12px);
+}
+
+.brand h1 {
+    color: var(--primary-dark);
+
+    font-size: 20px;
+    font-weight: 800;
+
+    line-height: 1.2;
+
+    letter-spacing: -0.3px;
+}
+
+.brand p {
+    margin-top: 3px;
+
+    color: var(--muted);
+
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.top-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+
+    gap: 10px;
+
+    flex-wrap: wrap;
+}
+
+.session-label {
+    display: inline-flex;
+    align-items: center;
+
+    min-height: 34px;
+
+    padding: 7px 12px;
+
+    border-radius: 999px;
+
+    background: var(--primary-soft);
+    color: var(--primary-dark);
+
+    border: 1px solid #cfe3f2;
+
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+
+    min-height: 34px;
+
+    padding: 7px 12px;
+
+    border-radius: 999px;
+
+    font-size: 12px;
+    font-weight: 700;
+
+    white-space: nowrap;
+}
+
+.badge::before {
+    content: "";
+
+    width: 7px;
+    height: 7px;
+
+    border-radius: 50%;
+
+    background: currentColor;
+}
+
+.badge.online {
+    background: var(--success-soft);
+    color: var(--success);
+    border: 1px solid #c5e7d0;
+}
+
+.badge.offline {
+    background: var(--danger-soft);
+    color: var(--danger);
+    border: 1px solid #f1caca;
+}
+
+
+/* ============================================================
+   BUTTONS
+   ============================================================ */
+
+.btn {
+    border: 1px solid transparent;
+
+    min-height: 40px;
+
+    padding: 9px 16px;
+
+    border-radius: 9px;
+
+    font-size: 13px;
+    font-weight: 700;
+
+    transition:
+        transform 0.16s ease,
+        box-shadow 0.16s ease,
+        background 0.16s ease,
+        border-color 0.16s ease;
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    gap: 7px;
+}
+
+.btn:hover {
+    transform: translateY(-1px);
+}
+
+.btn:active {
+    transform: translateY(0);
+}
+
+.btn.primary {
+    background:
+        linear-gradient(
+            135deg,
+            var(--primary),
+            var(--primary-dark)
+        );
+
+    color: white;
+
+    box-shadow:
+        0 5px 14px rgba(23, 105, 170, 0.18);
+}
+
+.btn.primary:hover {
+    box-shadow:
+        0 8px 20px rgba(23, 105, 170, 0.25);
+}
+
+.btn.secondary {
+    background: white;
+
+    color: var(--primary-dark);
+
+    border-color: var(--border);
+}
+
+.btn.secondary:hover {
+    background: var(--primary-soft);
+    border-color: #c8dce9;
+}
+
+.btn.large {
+    min-height: 46px;
+    padding: 11px 20px;
+    font-size: 14px;
+}
+
+
+/* ============================================================
+   NOTIFICATION
+   ============================================================ */
+
+.notification {
+    position: fixed;
+
+    top: 92px;
+    right: 25px;
+
+    z-index: 1000;
+
+    max-width: 440px;
+
+    padding: 14px 18px;
+
+    background: white;
+
+    border: 1px solid var(--border);
+
+    border-left: 5px solid var(--primary);
+
+    border-radius: 10px;
+
+    box-shadow: var(--shadow-lg);
+
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.notification.success {
+    border-left-color: var(--success);
+}
+
+.notification.error {
+    border-left-color: var(--danger);
+}
+
+.notification.info {
+    border-left-color: var(--primary);
+}
+
+
+/* ============================================================
+   MAIN APPLICATION SHELL
+   ============================================================ */
+
+.app-shell {
+    width: min(1440px, calc(100% - 48px));
+
+    margin: 0 auto;
+
+    padding: 28px 0 50px;
+}
+
+
+/* ============================================================
+   PUBLIC HERO
+   ============================================================ */
+
+.hero {
+    position: relative;
+
+    overflow: hidden;
+
+    min-height: 300px;
+
+    margin-bottom: 24px;
+
+    padding: 42px 46px;
+
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+
+    gap: 35px;
+
+    border-radius: var(--radius-lg);
+
+    background:
+        linear-gradient(
+            125deg,
+            #0d4775 0%,
+            #1769aa 55%,
+            #2f7d5b 100%
+        );
+
+    color: white;
+
+    box-shadow:
+        0 18px 45px rgba(13, 71, 117, 0.22);
+}
+
+.hero::before {
+    content: "";
+
+    position: absolute;
+
+    width: 320px;
+    height: 320px;
+
+    right: -90px;
+    top: -130px;
+
+    border: 1px solid rgba(255, 255, 255, 0.15);
+
+    border-radius: 50%;
+}
+
+.hero::after {
+    content: "";
+
+    position: absolute;
+
+    width: 210px;
+    height: 210px;
+
+    right: 80px;
+    bottom: -145px;
+
+    border: 1px solid rgba(255, 255, 255, 0.12);
+
+    border-radius: 50%;
+}
+
+.hero > * {
+    position: relative;
+    z-index: 1;
+}
+
+.hero .eyebrow {
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.hero h2 {
+    max-width: 760px;
+
+    margin: 8px 0 13px;
+
+    font-size: clamp(30px, 4vw, 48px);
+
+    line-height: 1.08;
+
+    letter-spacing: -1.4px;
+}
+
+.hero p {
+    max-width: 690px;
+
+    color: rgba(255, 255, 255, 0.82);
+
+    font-size: 15px;
+    line-height: 1.7;
+}
+
+.hero-actions {
+    display: flex;
+
+    flex-direction: column;
+
+    gap: 10px;
+
+    min-width: 180px;
+}
+
+.hero .btn.primary {
+    background: white;
+    color: var(--primary-dark);
+}
+
+.hero .btn.secondary {
+    background: rgba(255, 255, 255, 0.1);
+    color: white;
+    border-color: rgba(255, 255, 255, 0.3);
+}
+
+.hero .btn.secondary:hover {
+    background: rgba(255, 255, 255, 0.18);
+}
+
+
+/* ============================================================
+   EYEBROW
+   ============================================================ */
+
+.eyebrow {
+    display: inline-block;
+
+    color: var(--primary);
+
+    font-size: 10px;
+    font-weight: 800;
+
+    letter-spacing: 1.3px;
+
+    text-transform: uppercase;
+}
+
+
+/* ============================================================
+   NAVIGATION
+   ============================================================ */
+
+.navigation {
+    display: flex;
+
+    gap: 4px;
+
+    padding: 5px;
+
+    margin-bottom: 30px;
+
+    overflow-x: auto;
+
+    background: white;
+
+    border: 1px solid var(--border);
+
+    border-radius: 13px;
+
+    box-shadow: var(--shadow-sm);
+
+    scrollbar-width: thin;
+}
+
+.nav-btn {
+    flex: 1;
+
+    min-width: 120px;
+
+    border: none;
+
+    background: transparent;
+
+    color: var(--text-soft);
+
+    padding: 11px 16px;
+
+    border-radius: 9px;
+
+    font-size: 13px;
+    font-weight: 700;
+
+    transition:
+        background 0.15s ease,
+        color 0.15s ease,
+        transform 0.15s ease;
+}
+
+.nav-btn:hover {
+    background: var(--primary-soft);
+    color: var(--primary-dark);
+}
+
+.nav-btn.active {
+    background:
+        linear-gradient(
+            135deg,
+            var(--primary),
+            var(--primary-dark)
+        );
+
+    color: white;
+
+    box-shadow:
+        0 4px 12px rgba(23, 105, 170, 0.2);
+}
+
+
+/* ============================================================
+   PAGES
+   ============================================================ */
+
+.page {
+    animation: pageEnter 0.22s ease;
+}
+
+@keyframes pageEnter {
+    from {
+        opacity: 0;
+        transform: translateY(5px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.page-heading {
+    display: flex;
+
+    align-items: flex-start;
+    justify-content: space-between;
+
+    gap: 20px;
+
+    margin-bottom: 22px;
+}
+
+.page-heading h2 {
+    margin-top: 5px;
+
+    color: var(--primary-dark);
+
+    font-size: 28px;
+
+    line-height: 1.2;
+
+    letter-spacing: -0.5px;
+}
+
+.page-heading p {
+    margin-top: 6px;
+
+    color: var(--text-soft);
+
+    font-size: 14px;
+}
+
+
+/* ============================================================
+   DASHBOARD STATISTICS
+   ============================================================ */
+
+.stats-grid {
+    display: grid;
+
+    grid-template-columns:
+        repeat(4, minmax(0, 1fr));
+
+    gap: 15px;
+
+    margin-bottom: 20px;
+}
+
+.stat {
+    position: relative;
+
+    overflow: hidden;
+
+    padding: 20px;
+
+    min-height: 120px;
+
+    background: white;
+
+    border: 1px solid var(--border);
+
+    border-radius: var(--radius);
+
+    box-shadow: var(--shadow-sm);
+
+    transition:
+        transform 0.16s ease,
+        box-shadow 0.16s ease;
+}
+
+.stat:hover {
+    transform: translateY(-2px);
+
+    box-shadow: var(--shadow);
+}
+
+.stat::after {
+    content: "";
+
+    position: absolute;
+
+    right: -25px;
+    bottom: -35px;
+
+    width: 100px;
+    height: 100px;
+
+    border-radius: 50%;
+
+    background: var(--primary-soft);
+}
+
+.stat span {
+    position: relative;
+    z-index: 1;
+
+    display: block;
+
+    color: var(--muted);
+
+    font-size: 11px;
+    font-weight: 800;
+
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+}
+
+.stat strong {
+    position: relative;
+    z-index: 1;
+
+    display: block;
+
+    margin-top: 7px;
+
+    color: var(--primary-dark);
+
+    font-size: 25px;
+}
+
+.stat small {
+    position: relative;
+    z-index: 1;
+
+    display: block;
+
+    margin-top: 4px;
+
+    color: var(--text-soft);
+
+    font-size: 11px;
+}
+
+
+/* ============================================================
+   GENERAL CONTENT
+   ============================================================ */
+
+.content-stack {
+    display: flex;
+
+    flex-direction: column;
+
+    gap: 16px;
+}
+
+.card,
+.panel,
+.quick,
+.empty,
+.request-card,
+.document-card,
+.audit-card {
+    background: white;
+
+    border: 1px solid var(--border);
+
+    border-radius: var(--radius);
+
+    box-shadow: var(--shadow-sm);
+}
+
+.card {
+    padding: 24px;
+}
+
+.card-title {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+
+    gap: 20px;
+}
+
+.card h3,
+.panel h3,
+.quick h3,
+.empty h3 {
+    color: var(--primary-dark);
+
+    font-size: 18px;
+}
+
+.card p,
+.panel p,
+.quick p,
+.empty p {
+    color: var(--text-soft);
+
+    font-size: 14px;
+
+    line-height: 1.65;
+}
+
+
+/* ============================================================
+   QUICK DASHBOARD CARDS
+   ============================================================ */
+
+.quick-grid {
+    display: grid;
+
+    grid-template-columns:
+        repeat(3, minmax(0, 1fr));
+
+    gap: 16px;
+}
+
+.quick {
+    position: relative;
+
+    overflow: hidden;
+
+    padding: 22px;
+
+    transition:
+        transform 0.18s ease,
+        box-shadow 0.18s ease,
+        border-color 0.18s ease;
+}
+
+.quick::before {
+    content: "";
+
+    position: absolute;
+
+    left: 0;
+    top: 0;
+
+    width: 100%;
+    height: 4px;
+
+    background:
+        linear-gradient(
+            90deg,
+            var(--primary),
+            var(--land)
+        );
+}
+
+.quick:hover {
+    transform: translateY(-3px);
+
+    border-color: #cbdde8;
+
+    box-shadow: var(--shadow);
+}
+
+.quick h3 {
+    margin-top: 7px;
+}
+
+.quick p {
+    margin: 10px 0 17px;
+}
+
+.quick strong {
+    color: var(--text);
+
+    font-size: 18px;
+}
+
+
+/* ============================================================
+   PANELS
+   ============================================================ */
+
+.panel {
+    padding: 22px;
+
+    margin-bottom: 16px;
+}
+
+.panel-heading {
+    display: flex;
+
+    align-items: flex-start;
+    justify-content: space-between;
+
+    gap: 20px;
+
+    margin-bottom: 18px;
+}
+
+.panel-heading h3 {
+    margin-top: 4px;
+}
+
+.panel-heading p {
+    margin-top: 4px;
+}
+
+
+/* ============================================================
+   SEARCH / FILTER
+   ============================================================ */
+
+.search-row {
+    display: flex;
+
+    align-items: center;
+
+    gap: 10px;
+}
+
+.filter-row {
+    display: flex;
+
+    align-items: center;
+    justify-content: space-between;
+
+    gap: 20px;
+}
+
+.filter-controls {
+    display: flex;
+
+    align-items: center;
+
+    gap: 9px;
+}
+
+
+/* ============================================================
+   FORMS
+   ============================================================ */
+
+.form-grid {
+    display: grid;
+
+    grid-template-columns:
+        repeat(2, minmax(0, 1fr));
+
+    gap: 17px;
+
+    margin-bottom: 20px;
+}
+
+.field {
+    display: flex;
+
+    flex-direction: column;
+
+    gap: 7px;
+}
+
+.field-wide {
+    grid-column: 1 / -1;
+}
+
+label {
+    color: var(--text-soft);
+
+    font-size: 12px;
+    font-weight: 800;
+
+    text-transform: uppercase;
+    letter-spacing: 0.35px;
+}
+
+input,
+select,
+textarea {
+    width: 100%;
+
+    border: 1px solid #ccd8e2;
+
+    border-radius: 9px;
+
+    padding: 11px 12px;
+
+    background: white;
+
+    color: var(--text);
+
+    outline: none;
+
+    font-size: 14px;
+
+    transition:
+        border-color 0.15s ease,
+        box-shadow 0.15s ease,
+        background 0.15s ease;
+}
+
+input::placeholder,
+textarea::placeholder {
+    color: #a0aab4;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+    border-color: var(--primary);
+
+    box-shadow:
+        0 0 0 3px rgba(23, 105, 170, 0.1);
+}
+
+input[readonly] {
+    background: var(--surface-soft);
+    color: var(--text-soft);
+}
+
+textarea {
+    resize: vertical;
+    min-height: 90px;
+}
+
+.form-actions {
+    display: flex;
+
+    align-items: center;
+
+    gap: 9px;
+}
+
+
+/* ============================================================
+   LAND ACTION BAR
+   ============================================================ */
+
+.action-bar {
+    display: flex;
+
+    align-items: center;
+
+    gap: 10px;
+
+    flex-wrap: wrap;
+
+    margin-bottom: 17px;
+}
+
+.status-line {
+    display: inline-flex;
+
+    padding: 9px 13px;
+
+    border-radius: 8px;
+
+    background: var(--surface-soft);
+
+    color: var(--text-soft);
+
+    font-size: 13px;
+    font-weight: 600;
+}
+
+
+/* ============================================================
+   INFO BOX
+   ============================================================ */
+
+.info-box {
+    display: flex;
+
+    align-items: center;
+
+    gap: 10px;
+
+    padding: 13px 15px;
+
+    margin-bottom: 16px;
+
+    background:
+        linear-gradient(
+            90deg,
+            #f1f7fb,
+            #f8fbfd
+        );
+
+    border: 1px solid #d7e5ee;
+
+    border-left: 4px solid var(--primary);
+
+    border-radius: 9px;
+
+    color: var(--text-soft);
+
+    font-size: 13px;
+}
+
+.info-box strong {
+    color: var(--primary-dark);
+}
+
+
+/* ============================================================
+   EMPTY STATE
+   ============================================================ */
+
+.empty {
+    padding: 40px 25px;
+
+    text-align: center;
+
+    border-style: dashed;
+
+    background:
+        linear-gradient(
+            180deg,
+            white,
+            #fafcfd
+        );
+}
+
+.empty p {
+    margin-top: 7px;
+}
+
+
+/* ============================================================
+   STATUS / BADGES
+   ============================================================ */
+
+.status,
+.status-badge {
+    display: inline-flex;
+
+    align-items: center;
+
+    padding: 5px 10px;
+
+    border-radius: 999px;
+
+    font-size: 11px;
+    font-weight: 800;
+
+    letter-spacing: 0.25px;
+}
+
+.status-badge.online {
+    background: var(--success-soft);
+    color: var(--success);
+    border: 1px solid #c5e7d0;
+}
+
+
+/* ============================================================
+   LAND / RECORD DETAILS
+   ============================================================ */
+
+.land-card,
+.request-card,
+.document-card,
+.audit-card {
+    padding: 20px;
+}
+
+.detail-grid {
+    display: grid;
+
+    grid-template-columns:
+        repeat(3, minmax(0, 1fr));
+
+    gap: 11px;
+
+    margin-top: 16px;
+}
+
+.detail-grid > div {
+    padding: 12px;
+
+    background: var(--surface-soft);
+
+    border: 1px solid var(--border-light);
+
+    border-radius: 9px;
+}
+
+.detail-grid span {
+    display: block;
+
+    margin-bottom: 4px;
+
+    color: var(--muted);
+
+    font-size: 10px;
+    font-weight: 800;
+
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+}
+
+.detail-grid strong {
+    color: var(--text);
+
+    font-size: 13px;
+
+    word-break: break-word;
+}
+
+
+/* ============================================================
+   TABLE-LIKE CONTENT
+   ============================================================ */
+
+table {
+    width: 100%;
+
+    border-collapse: collapse;
+
+    background: white;
+
+    border-radius: 10px;
+
+    overflow: hidden;
+}
+
+th,
+td {
+    padding: 12px 14px;
+
+    text-align: left;
+
+    border-bottom: 1px solid var(--border-light);
+
+    font-size: 13px;
+}
+
+th {
+    background: var(--surface-soft);
+
+    color: var(--text-soft);
+
+    font-size: 11px;
+
+    text-transform: uppercase;
+
+    letter-spacing: 0.5px;
+}
+
+tr:last-child td {
+    border-bottom: none;
+}
+
+
+/* ============================================================
+   FOOTER
+   ============================================================ */
+
+.footer {
+    width: min(1440px, calc(100% - 48px));
+
+    margin: 0 auto;
+
+    padding: 22px 0 30px;
+
+    display: flex;
+
+    align-items: center;
+    justify-content: space-between;
+
+    gap: 20px;
+
+    border-top: 1px solid var(--border);
+
+    color: var(--muted);
+
+    font-size: 11px;
+}
+
+.footer strong {
+    display: block;
+
+    color: var(--primary-dark);
+
+    margin-bottom: 3px;
+}
+
+.footer span {
+    color: var(--muted);
+}
+
+
+/* ============================================================
+   RESPONSIVE
+   ============================================================ */
+
+@media (max-width: 1050px) {
+
+    .topbar {
+        padding: 13px 22px;
+    }
+
+    .app-shell,
+    .footer {
+        width: min(100% - 32px, 1440px);
+    }
+
+    .stats-grid {
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+    }
+
+    .quick-grid {
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+    }
+
+    .detail-grid {
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+    }
+}
+
+
+@media (max-width: 760px) {
+
+    .topbar {
+        position: relative;
+
+        flex-direction: column;
+
+        align-items: flex-start;
+
+        padding: 16px 18px;
+    }
+
+    .top-actions {
+        width: 100%;
+
+        justify-content: flex-start;
+    }
+
+    .app-shell,
+    .footer {
+        width: calc(100% - 24px);
+    }
+
+    .hero {
+        padding: 30px 25px;
+
+        flex-direction: column;
+
+        align-items: flex-start;
+
+        min-height: auto;
+    }
+
+    .hero h2 {
+        font-size: 32px;
+    }
+
+    .hero-actions {
+        width: 100%;
+
+        flex-direction: row;
+
+        flex-wrap: wrap;
+    }
+
+    .hero-actions .btn {
+        flex: 1;
+    }
+
+    .navigation {
+        margin-bottom: 22px;
+    }
+
+    .nav-btn {
+        flex: 0 0 auto;
+    }
+
+    .page-heading {
+        flex-direction: column;
+    }
+
+    .stats-grid,
+    .quick-grid,
+    .form-grid,
+    .detail-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .field-wide {
+        grid-column: auto;
+    }
+
+    .search-row,
+    .filter-row {
+        flex-direction: column;
+
+        align-items: stretch;
+    }
+
+    .filter-controls {
+        width: 100%;
+    }
+
+    .filter-controls > * {
+        flex: 1;
+    }
+
+    .form-actions,
+    .action-bar {
+        flex-wrap: wrap;
+    }
+
+    .footer {
+        flex-direction: column;
+
+        align-items: flex-start;
+    }
+
+    .notification {
+        left: 12px;
+        right: 12px;
+
+        top: 15px;
+
+        max-width: none;
+    }
+}
+
+
+@media (max-width: 480px) {
+
+    .brand h1 {
+        font-size: 17px;
+    }
+
+    .brand-mark {
+        width: 42px;
+        height: 42px;
+    }
+
+    .hero h2 {
+        font-size: 28px;
+    }
+
+    .hero-actions {
+        flex-direction: column;
+    }
+
+    .hero-actions .btn {
+        width: 100%;
+    }
+
+    .panel,
+    .card,
+    .quick,
+    .land-card,
+    .request-card,
+    .document-card,
+    .audit-card {
+        padding: 17px;
+    }
+}
+/* ============================================================
+   V2 UI POLISH
+   LAND REGISTRY + REQUESTS + DOCUMENTS + HISTORY
+   ============================================================ */
+
+
+/* ============================================================
+   LAND RECORD CARDS
+   ============================================================ */
+
+.record {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 22px;
+    box-shadow: var(--shadow-sm);
+    transition:
+        transform 0.18s ease,
+        box-shadow 0.18s ease,
+        border-color 0.18s ease;
+}
+
+.record:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow);
+    border-color: #c8dbe8;
+}
+
+
+/* LAND HEADER */
+
+.record-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+    padding-bottom: 17px;
+    border-bottom: 1px solid var(--border-light);
+}
+
+.record-head h3 {
+    margin-top: 5px;
+    color: var(--primary-dark);
+    font-size: 21px;
+    font-weight: 800;
+}
+
+.record-sub {
+    margin-top: 5px;
+    color: var(--text-soft);
+    font-size: 13px;
+}
+
+
+/* ============================================================
+   LAND STATUS CHIP
+   ============================================================ */
+
+.chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    min-width: 100px;
+    padding: 7px 12px;
+
+    border-radius: 999px;
+
+    background: var(--primary-soft);
+    color: var(--primary-dark);
+
+    border: 1px solid #cfe3f2;
+
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+
+    white-space: nowrap;
+}
+
+.chip.success {
+    background: var(--success-soft);
+    color: var(--success);
+    border-color: #c5e7d0;
+}
+
+.chip.danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+    border-color: #f1caca;
+}
+
+.chip.warn,
+.chip.warning {
+    background: var(--warning-soft);
+    color: var(--warning);
+    border-color: #efd7a8;
+}
+
+
+/* ============================================================
+   LAND DETAILS GRID
+   ============================================================ */
+
+.record .grid {
+    display: grid;
+
+    grid-template-columns:
+        repeat(3, minmax(0, 1fr));
+
+    gap: 10px;
+
+    margin-top: 17px;
+}
+
+.record .grid > div {
+    min-height: 68px;
+
+    padding: 12px 13px;
+
+    background: var(--surface-soft);
+
+    border: 1px solid var(--border-light);
+
+    border-radius: 10px;
+}
+
+.record .grid > div:hover {
+    background: #f5f9fc;
+}
+
+.record .grid span {
+    display: block;
+
+    margin-bottom: 5px;
+
+    color: var(--muted);
+
+    font-size: 10px;
+    font-weight: 800;
+
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+}
+
+.record .grid strong {
+    display: block;
+
+    color: var(--text);
+
+    font-size: 13px;
+    font-weight: 700;
+
+    word-break: break-word;
+}
+
+
+/* ============================================================
+   RECORD ACTIONS
+   ============================================================ */
+
+.record .actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+
+    gap: 9px;
+
+    margin-top: 17px;
+    padding-top: 15px;
+
+    border-top: 1px solid var(--border-light);
+}
+
+
+/* ============================================================
+   REQUEST CARDS
+   ============================================================ */
+
+.request {
+    border-left: 5px solid var(--primary);
+}
+
+.request .record-head {
+    align-items: center;
+}
+
+
+/* PENDING */
+
+.request .chip.warn {
+    background: var(--warning-soft);
+    color: var(--warning);
+    border-color: #efd7a8;
+}
+
+
+/* APPROVED / COMPLETED / VALIDATED */
+
+.request .chip.success {
+    background: var(--success-soft);
+    color: var(--success);
+    border-color: #bfe3ca;
+}
+
+
+/* REJECTED */
+
+.request .chip.danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+    border-color: #efc2c2;
+}
+
+
+/* ============================================================
+   REQUEST STATUS EMPHASIS
+   ============================================================ */
+
+.request .chip {
+    min-width: 170px;
+
+    padding: 9px 14px;
+
+    font-size: 12px;
+    font-weight: 900;
+
+    letter-spacing: 0.4px;
+}
+
+
+/* ============================================================
+   REQUEST CALLOUTS
+   ============================================================ */
+
+.callout {
+    margin-top: 15px;
+
+    padding: 12px 14px;
+
+    border-radius: 9px;
+
+    background: var(--surface-soft);
+
+    border: 1px solid var(--border-light);
+
+    color: var(--text-soft);
+
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.callout.success {
+    background: var(--success-soft);
+    border-color: #c5e7d0;
+    color: #27613d;
+}
+
+.callout strong {
+    color: var(--text);
+}
+
+
+/* ============================================================
+   DOCUMENT CARDS
+   ============================================================ */
+
+.document {
+    border-left: 5px solid var(--primary);
+}
+
+.document .record-head {
+    align-items: center;
+}
+
+.document .record-head h3 {
+    font-size: 20px;
+}
+
+
+/* FINAL DOCUMENT */
+
+.document .chip.success {
+    min-width: 170px;
+}
+
+
+/* PRELIMINARY DOCUMENT */
+
+.document .chip.warning {
+    background: var(--warning-soft);
+    color: var(--warning);
+    border-color: #efd7a8;
+}
+
+
+/* DOCUMENT DETAILS */
+
+.document .grid {
+    grid-template-columns:
+        repeat(2, minmax(0, 1fr));
+}
+
+.document .grid > div {
+    min-height: 65px;
+}
+
+
+/* HASH / CID / BLOCKCHAIN VALUES */
+
+.document .grid strong {
+    font-family:
+        "Segoe UI",
+        Arial,
+        sans-serif;
+
+    word-break: break-all;
+}
+
+
+/* DOCUMENT ACTION */
+
+.document .actions {
+    justify-content: flex-start;
+}
+
+
+/* ============================================================
+   LAND HISTORY TIMELINE
+   ============================================================ */
+
+.timeline {
+    position: relative;
+
+    max-width: 1000px;
+
+    margin: 5px auto;
+
+    padding-left: 34px;
+}
+
+.timeline::before {
+    content: "";
+
+    position: absolute;
+
+    left: 10px;
+    top: 8px;
+    bottom: 8px;
+
+    width: 2px;
+
+    background:
+        linear-gradient(
+            to bottom,
+            var(--primary),
+            var(--border)
+        );
+}
+
+
+/* TIMELINE ITEM */
+
+.timeline-item {
+    position: relative;
+
+    margin-bottom: 18px;
+}
+
+.timeline-item:last-child {
+    margin-bottom: 0;
+}
+
+
+/* DOT */
+
+.timeline-dot {
+    position: absolute;
+
+    left: -31px;
+    top: 21px;
+
+    width: 14px;
+    height: 14px;
+
+    border-radius: 50%;
+
+    background: var(--primary);
+
+    border: 3px solid white;
+
+    box-shadow:
+        0 0 0 2px var(--primary);
+}
+
+
+/* TIMELINE CARD */
+
+.timeline-card {
+    background: white;
+
+    border: 1px solid var(--border);
+
+    border-radius: 14px;
+
+    padding: 19px;
+
+    box-shadow: var(--shadow-sm);
+
+    transition:
+        transform 0.18s ease,
+        box-shadow 0.18s ease;
+}
+
+.timeline-card:hover {
+    transform: translateX(2px);
+    box-shadow: var(--shadow);
+}
+
+.timeline-card h3 {
+    margin-top: 6px;
+
+    color: var(--primary-dark);
+
+    font-size: 17px;
+}
+
+.timeline-card > p {
+    margin-top: 5px;
+
+    color: var(--muted);
+
+    font-size: 12px;
+}
+
+
+/* HISTORY DETAILS */
+
+.timeline-card .grid {
+    display: grid;
+
+    grid-template-columns:
+        repeat(4, minmax(0, 1fr));
+
+    gap: 9px;
+
+    margin-top: 15px;
+}
+
+.timeline-card .grid > div {
+    padding: 10px;
+
+    background: var(--surface-soft);
+
+    border: 1px solid var(--border-light);
+
+    border-radius: 8px;
+}
+
+.timeline-card .grid span {
+    display: block;
+
+    margin-bottom: 4px;
+
+    color: var(--muted);
+
+    font-size: 9px;
+    font-weight: 800;
+
+    text-transform: uppercase;
+}
+
+.timeline-card .grid strong {
+    color: var(--text);
+
+    font-size: 12px;
+
+    word-break: break-word;
+}
+
+
+/* ============================================================
+   LAND REGISTRY SEARCH PANEL
+   ============================================================ */
+
+#page-lands .panel:first-of-type {
+    border-left: 4px solid var(--primary);
+}
+
+#page-lands .search-help {
+    margin-top: 10px;
+
+    color: var(--muted);
+
+    font-size: 12px;
+}
+
+
+/* ============================================================
+   REQUEST PAGE
+   ============================================================ */
+
+#page-requests .filter-controls {
+    min-width: 280px;
+}
+
+#page-requests .filter-controls select {
+    min-width: 220px;
+}
+
+
+/* ============================================================
+   DOCUMENT PAGE
+   ============================================================ */
+
+#page-documents .info-box {
+    margin-bottom: 20px;
+}
+
+#page-documents .document-card {
+    overflow: hidden;
+}
+
+
+/* ============================================================
+   HISTORY SEARCH
+   ============================================================ */
+
+#page-history .panel {
+    border-left: 4px solid var(--land);
+}
+
+
+/* ============================================================
+   RESPONSIVE
+   ============================================================ */
+
+@media (max-width: 900px) {
+
+    .record .grid {
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+    }
+
+    .timeline-card .grid {
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+    }
+
+    .document .grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+
+@media (max-width: 600px) {
+
+    .record {
+        padding: 17px;
+    }
+
+    .record-head {
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    .record .grid,
+    .timeline-card .grid {
+        grid-template-columns: 1fr;
+    }
+
+    .request .chip,
+    .document .chip {
+        min-width: auto;
+    }
+
+    .timeline {
+        padding-left: 28px;
+    }
+
+    .timeline::before {
+        left: 7px;
+    }
+
+    .timeline-dot {
+        left: -27px;
+    }
+}
+
+.request-summary {
+    display: grid;
+    grid-template-columns:
+        repeat(5, minmax(0, 1fr));
+
+    gap: 16px;
+
+    margin-bottom: 24px;
+}
+
+
+.request-summary-card {
+    background: #ffffff;
+
+    border: 1px solid #dbe5ef;
+
+    border-radius: 14px;
+
+    padding: 20px;
+
+    cursor: pointer;
+
+    transition:
+        transform 0.15s ease,
+        box-shadow 0.15s ease;
+
+    box-shadow:
+        0 4px 12px rgba(
+            15,
+            23,
+            42,
+            0.05
+        );
+}
+
+
+.request-summary-card:hover {
+    transform: translateY(-2px);
+
+    box-shadow:
+        0 8px 20px rgba(
+            15,
+            23,
+            42,
+            0.10
+        );
+}
+
+
+.request-summary-card span {
+    display: block;
+
+    font-size: 13px;
+
+    font-weight: 600;
+
+    margin-bottom: 8px;
+}
+
+
+.request-summary-card strong {
+    display: block;
+
+    font-size: 30px;
+
+    margin-bottom: 5px;
+}
+
+
+.request-summary-card small {
+    color: #64748b;
+
+    font-size: 12px;
+}
+
+
+.request-summary-card.total {
+    cursor: default;
+}
+
+
+.request-summary-card.total:hover {
+    transform: none;
+}
+
+
+.request-audit-header {
+    display: flex;
+
+    justify-content: space-between;
+
+    align-items: center;
+
+    margin-bottom: 18px;
+
+    padding: 18px;
+
+    background: #f8fafc;
+
+    border: 1px solid #dbe5ef;
+
+    border-radius: 14px;
+}
+
+
+.request-audit-list {
+    margin-bottom: 24px;
+}
+
+
+@media (
+    max-width: 1100px
+) {
+
+    .request-summary {
+        grid-template-columns:
+            repeat(3, minmax(0, 1fr));
+    }
+
+}
+
+
+@media (
+    max-width: 700px
+) {
+
+    .request-summary {
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+    }
+
+}
+
+/* =========================================================
+   AUDIT REQUEST LIFECYCLE — FINAL UI POLISH
+   ========================================================= */
+
+.audit-request-actions {
+    display: grid;
+
+    grid-template-columns:
+        repeat(5, minmax(0, 1fr));
+
+    gap: 10px;
+
+    margin-top: 16px;
+
+    width: 100%;
+}
+
+
+.audit-request-box {
+    appearance: none;
+
+    width: 100%;
+    min-width: 0;
+    min-height: 76px;
+
+    padding: 12px 10px;
+
+    border: 1px solid #dbe5ef;
+    border-radius: 12px;
+
+    background: #ffffff;
+
+    cursor: pointer;
+
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+
+    text-align: left;
+
+    box-shadow:
+        0 3px 10px
+        rgba(15, 23, 42, 0.05);
+
+    transition:
+        transform 0.15s ease,
+        box-shadow 0.15s ease,
+        border-color 0.15s ease;
+}
+
+
+.audit-request-box:hover {
+    transform: translateY(-2px);
+
+    border-color: #b9d0e3;
+
+    box-shadow:
+        0 7px 16px
+        rgba(15, 23, 42, 0.09);
+}
+
+
+.audit-request-box span {
+    display: block;
+
+    font-size: 9px;
+
+    font-weight: 700;
+
+    letter-spacing: 0.06em;
+
+    color: #64748b;
+
+    white-space: nowrap;
+}
+
+
+.audit-request-box strong {
+    display: block;
+
+    margin-top: 8px;
+
+    font-size: 24px;
+
+    line-height: 1;
+
+    font-weight: 800;
+
+    color: #0f172a;
+}
+
+
+/* Officer: only 3 lifecycle boxes */
+
+@media (min-width: 900px) {
+
+    .audit-request-summary
+    .audit-request-actions {
+
+        max-width: 560px;
+
+    }
+
+}
+
+
+/* Smaller screens */
+
+@media (max-width: 900px) {
+
+    .audit-request-actions {
+
+        grid-template-columns:
+            repeat(3, minmax(0, 1fr));
+
+    }
+
+}
+
+
+@media (max-width: 600px) {
+
+    .audit-request-actions {
+
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+
+    }
+
+}

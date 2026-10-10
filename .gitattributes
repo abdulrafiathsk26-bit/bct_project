@@ -1,0 +1,2 @@
+data/gis/raw/river_network.geojson filter=lfs diff=lfs merge=lfs -text
+data/gis/raw/nwic-districts/district_nwic.GeoJSON filter=lfs diff=lfs merge=lfs -text

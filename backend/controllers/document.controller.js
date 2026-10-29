@@ -1,7 +1,3 @@
-const fs =
-    require("fs");
-const path = require("path");
-
 const documentService =
     require("../services/document.service");
 
@@ -165,106 +161,6 @@ function getDocumentById(
 
 }
 // =========================================================
-// DOWNLOAD / OPEN GENERATED PDF
-// =========================================================
-
-function downloadDocument(
-    req,
-    res
-) {
-
-    try {
-
-        const document =
-            documentService.getDocumentById(
-                req.params.documentId
-            );
-
-
-        if (!document) {
-
-            return res.status(404).json({
-
-                status:
-                    "error",
-
-                message:
-                    "Document not found."
-
-            });
-
-        }
-
-
-        if (!document.filePath) {
-
-            return res.status(404).json({
-
-                status:
-                    "error",
-
-                message:
-                    "Document file path is unavailable."
-
-            });
-
-        }
-
-
-        if (
-            !fs.existsSync(
-                document.filePath
-            )
-        ) {
-
-            return res.status(404).json({
-
-                status:
-                    "error",
-
-                message:
-                    "Generated PDF file was not found on the server."
-
-            });
-
-        }
-
-
-        res.type(
-            "application/pdf"
-        );
-
-
-        res.sendFile(
-            document.filePath
-        );
-
-
-    } catch (error) {
-
-        console.error(
-            "Download document error:",
-            error.message
-        );
-
-
-        res.status(
-            error.statusCode || 500
-        ).json({
-
-            status:
-                "error",
-
-            message:
-                error.message
-
-        });
-
-    }
-
-}
-
-// =========================================================
 // DOWNLOAD / OPEN PDF
 // =========================================================
 
@@ -293,25 +189,12 @@ function downloadDocument(
 
         }
 
-        if (!document.filePath) {
-
-            return res.status(404).json({
-
-                status: "error",
-
-                message:
-                    "PDF file path is not available."
-
-            });
-
-        }
-
         const filePath =
-            path.resolve(
-                document.filePath
+            documentService.resolveDocumentFilePath(
+                document
             );
 
-        if (!fs.existsSync(filePath)) {
+        if (!filePath) {
 
             return res.status(404).json({
 

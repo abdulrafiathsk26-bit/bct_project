@@ -5410,7 +5410,7 @@ function renderDocumentCard(
             <div class="actions">
 
                 ${
-                    document.filePath
+                    document.documentId
 
                         ? `
 

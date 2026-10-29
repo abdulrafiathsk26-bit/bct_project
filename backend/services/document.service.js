@@ -853,7 +853,7 @@ function drawTwoFields(
     );
 
 
-    return y + 31;
+    return y + 25;
 
 }
 
@@ -929,7 +929,7 @@ function drawFullField(
         width
     );
 
-    return y + 31;
+    return y + 25;
 
 }
 
@@ -3628,6 +3628,71 @@ async function createDocument(
 
 
 // =========================================================
+// RESOLVE LEGACY / CURRENT DOCUMENT PATHS
+// =========================================================
+// Database records from earlier project locations may store absolute
+// Windows paths or relative paths from the previous directory layout.
+// Resolve only within this project's generated-document directory.
+
+function resolveDocumentFilePath(document) {
+    if (!document || !document.documentId) {
+        return null;
+    }
+
+    const safeDocumentId = String(document.documentId);
+    if (!/^[A-Za-z0-9._-]+$/.test(safeDocumentId)) {
+        return null;
+    }
+
+    const projectRoot = path.resolve(__dirname, "../..");
+    const generatedRoot = path.resolve(projectRoot, "documents", "generated");
+    const isInsideGeneratedRoot = candidate => {
+        const resolved = path.resolve(candidate);
+        return resolved.startsWith(generatedRoot + path.sep) || resolved === generatedRoot;
+    };
+
+    const candidates = [];
+    const storedPath = typeof document.filePath === "string" ? document.filePath.trim() : "";
+
+    if (storedPath) {
+        // Normalize Windows separators so old Windows paths can be inspected
+        // on other platforms without treating the whole path as a filename.
+        const normalized = storedPath.replace(/\\/g, "/");
+        const marker = "/documents/generated/";
+        const markerIndex = normalized.toLowerCase().lastIndexOf(marker);
+
+        if (markerIndex >= 0) {
+            const relativeFromGenerated = normalized.slice(markerIndex + marker.length);
+            candidates.push(path.resolve(generatedRoot, relativeFromGenerated));
+        } else if (/^[A-Za-z]:\//.test(normalized)) {
+            // Old absolute path without the expected directory marker.
+            candidates.push(path.resolve(generatedRoot, path.basename(normalized)));
+        } else if (!path.isAbsolute(normalized)) {
+            candidates.push(path.resolve(projectRoot, normalized));
+        }
+    }
+
+    // The filename is stable across the old and current directory layouts.
+    // These are the only directories the generator is allowed to use.
+    candidates.push(
+        path.join(preliminaryDirectory, `${safeDocumentId}.pdf`),
+        path.join(allocationDirectory, `${safeDocumentId}.pdf`),
+        path.join(transferDirectory, `${safeDocumentId}.pdf`),
+        path.join(modificationDirectory, `${safeDocumentId}.pdf`),
+        path.join(generatedRoot, `${safeDocumentId}.pdf`)
+    );
+
+    for (const candidate of candidates) {
+        if (isInsideGeneratedRoot(candidate) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+            return candidate;
+        }
+    }
+
+    return null;
+}
+
+
+// =========================================================
 // GET DOCUMENT
 // =========================================================
 
@@ -3809,6 +3874,8 @@ module.exports = {
     updatePreliminaryDocumentStatus,
 
     getDocumentById,
+
+    resolveDocumentFilePath,
 
     getDocumentsByLand,
 

@@ -1,89 +1,44 @@
-const express =
-    require("express");
 
-const router =
-    express.Router();
+const express = require("express");
+const router = express.Router();
 
 const {
-
     createDocument,
-
     createPreliminaryDocument,
-
     getDocumentById,
-
     getDocumentsByLand,
-
     getDocumentsByRequest,
-
     downloadDocument
+} = require("../controllers/document.controller");
 
-} =
-    require("../controllers/document.controller");
+// =====================================================
+// DOCUMENT ROUTES
+// Mounted at: /api/documents
+// =====================================================
 
-// =========================================================
-// CREATE DOCUMENT
-// =========================================================
+// POST /api/documents
+// Create a document.
+router.post("/", createDocument);
 
-router.post(
-    "/",
-    createDocument
-);
+// POST /api/documents/preliminary
+// Create a preliminary document.
+router.post("/preliminary", createPreliminaryDocument);
 
+// GET /api/documents/land/:landId
+// Retrieve all documents associated with a land record.
+router.get("/land/:landId", getDocumentsByLand);
 
-// =========================================================
-// CREATE PRELIMINARY DOCUMENT
-// =========================================================
+// GET /api/documents/request/:requestId
+// Retrieve all documents associated with a request.
+router.get("/request/:requestId", getDocumentsByRequest);
 
-router.post(
-    "/preliminary",
-    createPreliminaryDocument
-);
+// GET /api/documents/:documentId/download
+// Open or download the generated PDF.
+// Keep this route before /:documentId.
+router.get("/:documentId/download", downloadDocument);
 
-
-// =========================================================
-// LAND DOCUMENTS
-// =========================================================
-
-router.get(
-    "/land/:landId",
-    getDocumentsByLand
-);
-
-
-// =========================================================
-// REQUEST DOCUMENTS
-// =========================================================
-
-router.get(
-    "/request/:requestId",
-    getDocumentsByRequest
-);
-
-
-// =========================================================
-// DOWNLOAD / OPEN PDF
-// IMPORTANT:
-// Keep this BEFORE /:documentId
-// =========================================================
-
-router.get(
-    "/:documentId/download",
-    downloadDocument
-);
-
-// =========================================================
-// DOWNLOAD GENERATED PDF
-// =========================================================
-
-// =========================================================
-// SINGLE DOCUMENT DETAILS
-// =========================================================
-
-router.get(
-    "/:documentId",
-    getDocumentById
-);
-
+// GET /api/documents/:documentId
+// Retrieve a single document's details.
+router.get("/:documentId", getDocumentById);
 
 module.exports = router;

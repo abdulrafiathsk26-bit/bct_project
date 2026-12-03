@@ -242,27 +242,26 @@ contract LandRegistryV2 {
     // ROLE MANAGEMENT
     // =========================================================
 
-    function assignSupervisor(address user)
+    // The deployer becomes the one initial supervisory authority.
+    // No unregistered wallet can appoint itself or another supervisor.
+    constructor() {
+        roles[msg.sender] = Role.SUPERVISORY_AUTHORITY;
+        emit UserRoleAssigned(msg.sender, Role.SUPERVISORY_AUTHORITY, "");
+    }
+
+    // Role removal is controlled exclusively by the supervisor.
+    function revokeUser(address user)
         external
+        onlySupervisor
     {
-        require(
-            roles[msg.sender] == Role.NONE ||
-            roles[msg.sender] == Role.SUPERVISORY_AUTHORITY,
-            "Unauthorized"
-        );
+        require(user != address(0), "Invalid user address");
+        require(user != msg.sender, "Supervisor cannot revoke itself");
+        require(roles[user] != Role.NONE, "User has no assigned role");
 
-        require(
-            user != address(0),
-            "Invalid supervisor address"
-        );
+        roles[user] = Role.NONE;
+        delete officerRegions[user];
 
-        roles[user] = Role.SUPERVISORY_AUTHORITY;
-
-        emit UserRoleAssigned(
-            user,
-            Role.SUPERVISORY_AUTHORITY,
-            ""
-        );
+        emit UserRoleAssigned(user, Role.NONE, "");
     }
 
     function assignOfficer(

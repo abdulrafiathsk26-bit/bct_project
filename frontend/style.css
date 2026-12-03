@@ -1,6 +1,6 @@
 /* ============================================================
    BLOCKCHAIN LAND RECORD MANAGEMENT SYSTEM
-   V2 FRONTEND — MODERN LAND REGISTRY UI
+   LAND REGISTRY FRONTEND
    ============================================================ */
 
 * {
@@ -359,6 +359,22 @@ a:hover {
     min-height: 46px;
     padding: 11px 20px;
     font-size: 14px;
+}
+
+.btn.small {
+    min-height: 30px;
+    padding: 5px 9px;
+    font-size: 11px;
+}
+
+.btn.danger {
+    background: #fff1f1;
+    color: #a52323;
+    border-color: #edcaca;
+}
+
+.lease-actions {
+    white-space: nowrap;
 }
 
 
@@ -1501,7 +1517,7 @@ tr:last-child td {
     }
 }
 /* ============================================================
-   V2 UI POLISH
+   UI POLISH
    LAND REGISTRY + REQUESTS + DOCUMENTS + HISTORY
    ============================================================ */
 
@@ -2353,4 +2369,246 @@ tr:last-child td {
 
     }
 
+}
+
+/* Field-level validation feedback */
+.field-invalid {
+    border: 1px solid #dc2626 !important;
+    outline: none !important;
+}
+
+.field-error {
+    display: block;
+    color: #dc2626;
+    font-size: 12px;
+    margin-top: 5px;
+}
+
+.field-error.hidden {
+    display: none;
+}
+/* Land registration field validation */
+
+.field-invalid {
+    border: 1px solid #dc2626 !important;
+    outline: none !important;
+}
+
+.field-error {
+    display: block;
+    color: #dc2626;
+    font-size: 12px;
+    margin-top: 5px;
+}
+
+.field-error.hidden {
+    display: none;
+}
+/* ============================================================
+   GIS LAND REGISTRATION
+   ============================================================ */
+
+.gis-registration-section {
+    margin: 24px 0;
+    padding: 20px;
+    background: #f8fbfd;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+.gis-registration-section .panel-heading {
+    margin-bottom: 15px;
+}
+
+#registerZoneId {
+    max-width: 520px;
+}
+
+.parcel-map {
+    width: 100%;
+    height: 480px;
+    margin-top: 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    z-index: 1;
+}
+
+.gis-map-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.gis-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+}
+
+.gis-summary > div {
+    padding: 13px;
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+}
+
+.gis-summary span {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.gis-summary strong {
+    display: block;
+    margin-top: 5px;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+}
+
+@media (max-width: 600px) {
+    .parcel-map {
+        height: 350px;
+    }
+
+    .gis-summary {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* =========================================================
+   SUPERVISOR USER MANAGEMENT
+   ========================================================= */
+
+.supervisor-user-panel {
+    margin-top: 18px;
+}
+
+.supervisor-user-search {
+    max-width: 520px;
+    margin-bottom: 18px;
+}
+
+.supervisor-user-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.supervisor-user-table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 850px;
+}
+
+.supervisor-user-table th,
+.supervisor-user-table td {
+    padding: 13px 12px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: middle;
+    font-size: 13px;
+}
+
+.supervisor-user-table th {
+    background: #f7fafc;
+    color: var(--text-soft);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.supervisor-user-table td strong,
+.supervisor-user-table td small {
+    display: block;
+}
+
+.supervisor-user-table td small {
+    margin-top: 4px;
+    color: var(--text-soft);
+    font-size: 11px;
+}
+
+.supervisor-wallet {
+    max-width: 180px;
+    overflow-wrap: anywhere;
+    font-family: monospace;
+    font-size: 11px !important;
+}
+
+.user-status {
+    display: inline-flex;
+    padding: 5px 9px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.user-status.active {
+    color: #166534;
+    background: #dcfce7;
+}
+
+.user-status.inactive {
+    color: #991b1b;
+    background: #fee2e2;
+}
+
+.user-protected {
+    color: var(--text-soft);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.user-action-btn {
+    min-height: 32px;
+    padding: 6px 10px;
+    font-size: 11px;
+}
+
+.user-action-btn.danger {
+    color: #991b1b;
+    background: #fee2e2;
+    border-color: #fecaca;
+}
+
+.user-action-btn.success {
+    color: #166534;
+    background: #dcfce7;
+    border-color: #bbf7d0;
+}
+
+.supervisor-user-count {
+    margin-top: 12px;
+    color: var(--text-soft);
+    font-size: 12px;
+}
+
+@media (max-width: 600px) {
+    .supervisor-user-panel {
+        padding: 15px;
+    }
+}
+
+/* GIS zone and parcel maps */
+.zone-map {
+    width: 100%;
+    min-height: 430px;
+    height: 430px;
+    border: 1px solid #d5e0e8;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #eef2f5;
+    z-index: 1;
+}
+.zone-map-field { margin-top: 18px; }
+#parcelMap { min-height: 430px; height: 430px; }
+.gis-map-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:10px; }
+.status-line { color:#526273; font-size:.88rem; }
+.lease-actions { display:flex; gap:6px; flex-wrap:wrap; }
+@media (max-width: 720px) {
+  .zone-map, #parcelMap { height:360px; min-height:360px; }
 }

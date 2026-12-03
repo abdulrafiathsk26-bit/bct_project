@@ -1,0 +1,94 @@
+const crypto = require("crypto");
+const db = require("../../database/database");
+const { normalizeAddress } = require("../services/identity.service");
+const { assignOfficer, assignCitizen } = require("../services/blockchain.service");
+
+function listUsers(req, res) {
+    try {
+        const users = db.prepare(`
+            SELECT user_id AS userId, name, wallet_address AS walletAddress,
+                   role, region_id AS regionId, status
+            FROM users ORDER BY role, name
+        `).all();
+        return res.json({ status: "success", count: users.length, data: users });
+    } catch (error) {
+        return res.status(500).json({ status: "error", message: "Unable to load users." });
+    }
+}
+
+function getCitizens(req, res) {
+    try {
+        const citizens = db.prepare(`
+            SELECT user_id AS userId, name, wallet_address AS walletAddress,
+                   role, region_id AS regionId, status
+            FROM users WHERE role = 'CITIZEN' AND status = 'ACTIVE'
+            ORDER BY name
+        `).all();
+        return res.json({ status: "success", count: citizens.length, data: citizens });
+    } catch (error) {
+        return res.status(500).json({ status: "error", message: "Unable to load citizens." });
+    }
+}
+
+async function registerUser(req, res) {
+    const { name, walletAddress, role, regionId = null } = req.body || {};
+    const wallet = normalizeAddress(walletAddress);
+    const normalizedRole = String(role || "").trim().toUpperCase();
+
+    if (!name || typeof name !== "string" || name.trim().length < 2) {
+        return res.status(400).json({ status: "error", message: "A valid user name is required." });
+    }
+    if (!wallet) return res.status(400).json({ status: "error", message: "A valid Ethereum wallet address is required." });
+    if (!['CITIZEN', 'LAND_ADMIN_OFFICER'].includes(normalizedRole)) {
+        return res.status(400).json({ status: "error", message: "Only CITIZEN or LAND_ADMIN_OFFICER can be assigned here." });
+    }
+    if (normalizedRole === 'LAND_ADMIN_OFFICER' && !regionId) {
+        return res.status(400).json({ status: "error", message: "An active region is required for an officer." });
+    }
+    if (normalizedRole === 'CITIZEN' && regionId) {
+        return res.status(400).json({ status: "error", message: "Citizens are not assigned an administrative region." });
+    }
+
+    try {
+        if (db.prepare("SELECT 1 FROM users WHERE LOWER(wallet_address) = ?").get(wallet)) {
+            return res.status(409).json({ status: "error", message: "This wallet is already registered." });
+        }
+        if (normalizedRole === 'LAND_ADMIN_OFFICER') {
+            const region = db.prepare("SELECT region_id FROM regions WHERE region_id = ? AND status = 'ACTIVE'").get(String(regionId));
+            if (!region) return res.status(400).json({ status: "error", message: "Selected region does not exist or is inactive." });
+        }
+
+        const prefix = normalizedRole === 'CITIZEN' ? 'CIT' : 'OFF';
+        const userId = `${prefix}-${crypto.randomUUID()}`;
+        const insert = db.prepare(`
+            INSERT INTO users (user_id, name, wallet_address, role, region_id, status)
+            VALUES (?, ?, ?, ?, ?, 'ACTIVE')
+        `);
+        insert.run(userId, name.trim(), wallet, normalizedRole, normalizedRole === 'LAND_ADMIN_OFFICER' ? String(regionId) : null);
+
+        try {
+            // The registered supervisor is the transaction signer. The new user's
+            // wallet does not need to be one of Ganache's unlocked accounts.
+            if (normalizedRole === 'LAND_ADMIN_OFFICER') {
+                await assignOfficer(req.actor.walletAddress, wallet, String(regionId));
+            } else {
+                await assignCitizen(req.actor.walletAddress, wallet);
+            }
+        } catch (chainError) {
+            db.prepare("DELETE FROM users WHERE user_id = ?").run(userId);
+            throw new Error(`Blockchain role assignment failed; database registration was rolled back. ${chainError.message}`);
+        }
+
+        const created = db.prepare(`
+            SELECT user_id AS userId, name, wallet_address AS walletAddress,
+                   role, region_id AS regionId, status
+            FROM users WHERE user_id = ?
+        `).get(userId);
+        return res.status(201).json({ status: "success", message: "User registered and blockchain role assigned.", data: created });
+    } catch (error) {
+        console.error("User registration failed:", error.message);
+        return res.status(400).json({ status: "error", message: error.message });
+    }
+}
+
+module.exports = { listUsers, getCitizens, registerUser };

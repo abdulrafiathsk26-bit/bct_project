@@ -1,0 +1,705 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261203013620
+Username: LAPTOP-M26U5RTQ\Rafiath's A15
+RunAs User: LAPTOP-M26U5RTQ\Rafiath's A15
+Configuration Name: 
+Machine: LAPTOP-M26U5RTQ (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\Rafiath's A15\AppData\Local\Programs\Microsoft VS Code\661626d0e7\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 16340
+PSVersion: 5.1.26100.9818
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+BuildVersion: 10.0.26100.9818
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+Transcript started, output file is .\login-auth-source.txt
+
+========== SESSION SERVICE ==========
+const crypto = require("crypto");
+const { ethers } = require("ethers");
+const db = require("../../database/database");
+const { normalizeAddress } = require("./identity.service");
+
+const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const SESSION_TTL_SECONDS = 30 * 60;
+const challenges = new Map();
+const TOKEN_SECRET = process.env.AUTH_TOKEN_SECRET || crypto.randomBytes(32).toString("hex");
+
+function getActiveIdentity(walletAddress) {
+    const wallet = normalizeAddress(walletAddress);
+    if (!wallet) return null;
+    return db.prepare(`
+        SELECT user_id AS userId, name, wallet_address AS walletAddress,
+               role, region_id AS regionId, status
+        FROM users WHERE LOWER(wallet_address) = ? LIMIT 1
+    `).get(wallet);
+}
+
+function createChallenge(walletAddress, origin) {
+    const wallet = normalizeAddress(walletAddress);
+    if (!wallet) throw new Error("A valid wallet address is required.");
+
+    const now = Date.now();
+    for (const [id, item] of challenges) {
+        if (item.expiresAt <= now || item.used) challenges.delete(id);
+    }
+
+    const challengeId = crypto.randomUUID();
+    const expiresAt = now + CHALLENGE_TTL_MS;
+    const message = [
+        "Blockchain Land Record Management System",
+        "Wallet authentication",
+        `Wallet: ${wallet}`,
+        `Origin: ${origin}`,
+        `Challenge: ${challengeId}`,
+        `Expires: ${new Date(expiresAt).toISOString()}`,
+        "Sign this message to prove control of this wallet. No blockchain transaction will be sent."
+    ].join("\n");
+
+    challenges.set(challengeId, { wallet, message, expiresAt, used: false });
+    return { challengeId, message, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+function signToken(payload) {
+    const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    const signature = crypto.createHmac("sha256", TOKEN_SECRET).update(body).digest("base64url");
+    return `${body}.${signature}`;
+}
+
+function verifyToken(token) {
+    if (typeof token !== "string") return null;
+    const parts = token.split(".");
+    if (parts.length !== 2) return null;
+    const [body, suppliedSignature] = parts;
+    const expected = crypto.createHmac("sha256", TOKEN_SECRET).update(body).digest();
+    let supplied;
+    try { supplied = Buffer.from(suppliedSignature, "base64url"); } catch { return null; }
+    if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) return null;
+    try {
+        const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+        if (!payload.exp || payload.exp <= Math.floor(Date.now() / 1000)) return null;
+        return payload;
+    } catch { return null; }
+}
+
+function verifyChallenge({ challengeId, signature }) {
+    const challenge = challenges.get(challengeId);
+    if (!challenge || challenge.used || challenge.expiresAt <= Date.now()) {
+        throw new Error("Authentication challenge is invalid or expired. Please try again.");
+    }
+    if (typeof signature !== "string" || !ethers.isHexString(signature)) {
+        throw new Error("A valid wallet signature is required.");
+    }
+
+    const recovered = normalizeAddress(ethers.verifyMessage(challenge.message, signature));
+    if (!recovered || recovered !== challenge.wallet) {
+        throw new Error("Wallet signature verification failed.");
+    }
+
+    challenge.used = true;
+    challenges.delete(challengeId);
+
+    const identity = getActiveIdentity(recovered);
+    if (!identity) throw new Error("This wallet is not registered in the application.");
+    if (identity.status !== "ACTIVE") throw new Error("This account is inactive.");
+
+    const now = Math.floor(Date.now() / 1000);
+    const token = signToken({
+        sub: identity.userId,
+        wallet: recovered,
+        iat: now,
+        exp: now + SESSION_TTL_SECONDS,
+        jti: crypto.randomUUID()
+    });
+
+    return { token, expiresIn: SESSION_TTL_SECONDS, identity };
+}
+
+function authenticateToken(token) {
+    const payload = verifyToken(token);
+    if (!payload) return null;
+    const identity = db.prepare(`
+        SELECT user_id AS userId, name, wallet_address AS walletAddress,
+               role, region_id AS regionId, status
+        FROM users WHERE user_id = ? LIMIT 1
+    `).get(payload.sub);
+    if (!identity || identity.status !== "ACTIVE") return null;
+    if (normalizeAddress(identity.walletAddress) !== normalizeAddress(payload.wallet)) return null;
+    return identity;
+}
+
+module.exports = { createChallenge, verifyChallenge, authenticateToken };
+
+========== ACTOR MIDDLEWARE ==========
+const { authenticateToken } = require("../services/session.service");
+
+function actorMiddleware(req, res, next) {
+    try {
+        const authorization = req.get("Authorization") || "";
+        const match = authorization.match(/^Bearer\s+(.+)$/i);
+        if (!match) {
+            return res.status(401).json({ status: "error", message: "A valid bearer session is required." });
+        }
+
+        const actor = authenticateToken(match[1]);
+        if (!actor) {
+            return res.status(401).json({ status: "error", message: "Session is invalid, expired, or the account is inactive. Please sign in again." });
+        }
+
+        req.actor = actor;
+        next();
+    } catch (error) {
+        console.error("Actor authentication error:", error.message);
+        return res.status(401).json({ status: "error", message: "Unable to authenticate this request." });
+    }
+}
+
+module.exports = actorMiddleware;
+
+========== ROLE MIDDLEWARE ==========
+function requireRole(...allowedRoles) {
+    return (req, res, next) => {
+        if (!req.actor) {
+            return res.status(401).json({ status: "error", message: "Authentication required." });
+        }
+        if (!allowedRoles.includes(req.actor.role)) {
+            return res.status(403).json({ status: "error", message: "Your role is not permitted to perform this operation." });
+        }
+        next();
+    };
+}
+
+module.exports = { requireRole };
+
+========== FRONTEND LOGIN CODE ==========
+
+        error.status =
+            response.status;
+
+        throw error;
+    }
+
+    return result;
+}
+
+// =========================================================
+// META MASK WALLET SIGNATURE
+// =========================================================
+
+
+async function requestWalletSignature(address, serverMessage = null) {
+    const message = serverMessage || [
+        "Blockchain Land Record Management System",
+        "",
+        "Wallet ownership confirmation",
+        `Wallet: ${address}`,
+        `Origin: ${window.location.origin}`,
+        `Timestamp: ${new Date().toISOString()}`,
+        "",
+        "Sign this message to confirm that you control this wallet.",
+        "This signature does not submit a blockchain transaction."
+    ].join("\n");
+
+    try {
+        // Convert UTF-8 message to hexadecimal for personal_sign.
+        const messageBytes =
+            new TextEncoder().encode(message);
+
+        const messageHex =
+            "0x" +
+            Array.from(messageBytes)
+                .map(byte =>
+                    byte.toString(16).padStart(2, "0")
+                )
+                .join("");
+
+        const signature =
+            await window.ethereum.request({
+                method: "personal_sign",
+                params: [
+                    messageHex,
+                    address
+                ]
+            });
+
+        if (!signature) {
+            throw new Error(
+                "Wallet signature was not returned."
+            );
+        }
+
+        return signature;
+
+    } catch (error) {
+        if (error.code === 4001) {
+            throw new Error(
+                "Wallet signature was rejected. Login cancelled."
+            );
+        }
+
+        throw error;
+    }
+}
+
+/* =========================================================
+   WALLET / LOGIN
+   ========================================================= */
+
+async function connectWallet() {
+    if (!window.ethereum) {
+        notify(
+            "MetaMask is not installed.",
+            "error"
+        );
+
+        return;
+    }
+
+    try {
+        const accounts =
+            await window.ethereum.request({
+                method: "eth_requestAccounts"
+            });
+
+        if (!accounts || !accounts.length) {
+            throw new Error(
+                "No MetaMask account was selected."
+            );
+        }
+
+        const selectedWallet =
+            accounts[0].toLowerCase();
+
+        // Do not save the new wallet to sessionStorage yet.
+        walletAddress = selectedWallet;
+
+        // Confirm that this wallet has a registered identity.
+        const registered =
+            await loadIdentity();
+
+        await loadBlockchain();
+
+        if (!registered) {
+            walletAddress = null;
+            identity = null;
+
+            sessionStorage.removeItem("lr_wallet");
+
+            updateSessionUI();
+
+            notify(
+                "This MetaMask account is not registered in the land-record system.",
+                "error"
+            );
+
+            return;
+        }
+
+        // Check the active MetaMask chain before completing login.
+        // Block login if MetaMask is connected to the wrong network.
+        const networkMatches = await verifyMetaMaskNetwork();
+        if (!networkMatches) {
+            walletAddress = null;
+            identity = null;
+            authToken = null;
+
+            sessionStorage.removeItem("lr_wallet");
+
+            updateSessionUI();
+
+            return;
+        }
+
+        // Persist the session only after successful signing.
+        sessionStorage.setItem(
+            "lr_wallet",
+            selectedWallet
+        );
+
+        updateSessionUI();
+
+        await initializeApplication();
+
+        notify(
+            `Connected as ${identity.name}.`,
+            "success"
+        );
+
+    } catch (error) {
+        console.error(
+            "Wallet connection error:",
+            error
+        );
+
+        // Do not leave a half-completed login behind.
+        walletAddress = null;
+        identity = null;
+        authToken = null;
+
+        sessionStorage.removeItem("lr_wallet");
+
+        updateSessionUI();
+
+        notify(
+            error.message || "Wallet connection failed.",
+            "error"
+        );
+    }
+}
+
+/* =========================================================
+   IDENTITY
+   ========================================================= */
+
+async function loadIdentity() {
+    if (!walletAddress) {
+        identity = null;
+        authToken = null;
+        return false;
+    }
+
+    try {
+        const challengeResult = await api("/identity/challenge", {
+            method: "POST",
+            body: JSON.stringify({ walletAddress })
+        });
+        const challenge = extractData(challengeResult);
+        const signature = await requestWalletSignature(walletAddress, challenge.message);
+        const verifyResult = await api("/identity/verify", {
+            method: "POST",
+            body: JSON.stringify({ challengeId: challenge.challengeId, signature })
+        });
+        const session = extractData(verifyResult);
+        authToken = session.token;
+        identity = session.identity;
+        return !!(authToken && identity);
+    } catch (error) {
+        console.warn("Wallet authentication failed:", error.message);
+        identity = null;
+        authToken = null;
+        return false;
+    }
+}
+
+/* =========================================================
+   BLOCKCHAIN STATUS
+
+========== FRONTEND SESSION RESTORE ==========
+
+  frontend\app.js:478:// =========================================================
+  frontend\app.js:479:
+  frontend\app.js:480:
+> frontend\app.js:481:async function requestWalletSignature(address, serverMessage =
+null) {
+  frontend\app.js:482:    const message = serverMessage || [
+  frontend\app.js:483:        "Blockchain Land Record Management System",
+  frontend\app.js:484:        "",
+  frontend\app.js:485:        "Wallet ownership confirmation",
+  frontend\app.js:486:        `Wallet: ${address}`,
+  frontend\app.js:487:        `Origin: ${window.location.origin}`,
+  frontend\app.js:488:        `Timestamp: ${new Date().toISOString()}`,
+  frontend\app.js:489:        "",
+  frontend\app.js:490:        "Sign this message to confirm that you control this
+wallet.",
+  frontend\app.js:491:        "This signature does not submit a blockchain
+transaction."
+  frontend\app.js:492:    ].join("\n");
+  frontend\app.js:493:
+  frontend\app.js:494:    try {
+  frontend\app.js:495:        // Convert UTF-8 message to hexadecimal for
+personal_sign.
+  frontend\app.js:496:        const messageBytes =
+  frontend\app.js:536:   WALLET / LOGIN
+  frontend\app.js:537:   ========================================================= */
+  frontend\app.js:538:
+> frontend\app.js:539:async function connectWallet() {
+  frontend\app.js:540:    if (!window.ethereum) {
+  frontend\app.js:541:        notify(
+  frontend\app.js:542:            "MetaMask is not installed.",
+  frontend\app.js:543:            "error"
+  frontend\app.js:544:        );
+  frontend\app.js:545:
+  frontend\app.js:546:        return;
+  frontend\app.js:547:    }
+  frontend\app.js:548:
+  frontend\app.js:549:    try {
+  frontend\app.js:550:        const accounts =
+  frontend\app.js:551:            await window.ethereum.request({
+  frontend\app.js:552:                method: "eth_requestAccounts"
+  frontend\app.js:553:            });
+  frontend\app.js:554:
+  frontend\app.js:566:
+  frontend\app.js:567:        // Confirm that this wallet has a registered identity.
+  frontend\app.js:568:        const registered =
+> frontend\app.js:569:            await loadIdentity();
+  frontend\app.js:570:
+  frontend\app.js:571:        await loadBlockchain();
+  frontend\app.js:572:
+  frontend\app.js:573:        if (!registered) {
+  frontend\app.js:574:            walletAddress = null;
+  frontend\app.js:575:            identity = null;
+  frontend\app.js:576:
+  frontend\app.js:577:            sessionStorage.removeItem("lr_wallet");
+  frontend\app.js:578:
+  frontend\app.js:579:            updateSessionUI();
+  frontend\app.js:580:
+  frontend\app.js:581:            notify(
+  frontend\app.js:582:                "This MetaMask account is not registered in the
+land-record system.",
+  frontend\app.js:583:                "error"
+  frontend\app.js:584:            );
+  frontend\app.js:642:   IDENTITY
+  frontend\app.js:643:   ========================================================= */
+  frontend\app.js:644:
+> frontend\app.js:645:async function loadIdentity() {
+  frontend\app.js:646:    if (!walletAddress) {
+  frontend\app.js:647:        identity = null;
+  frontend\app.js:648:        authToken = null;
+  frontend\app.js:649:        return false;
+  frontend\app.js:650:    }
+  frontend\app.js:651:
+  frontend\app.js:652:    try {
+  frontend\app.js:653:        const challengeResult = await
+api("/identity/challenge", {
+  frontend\app.js:654:            method: "POST",
+  frontend\app.js:655:            body: JSON.stringify({ walletAddress })
+  frontend\app.js:656:        });
+  frontend\app.js:657:        const challenge = extractData(challengeResult);
+> frontend\app.js:658:        const signature = await
+requestWalletSignature(walletAddress, challenge.message);
+  frontend\app.js:659:        const verifyResult = await api("/identity/verify", {
+  frontend\app.js:660:            method: "POST",
+  frontend\app.js:661:            body: JSON.stringify({ challengeId:
+challenge.challengeId, signature })
+  frontend\app.js:662:        });
+  frontend\app.js:663:        const session = extractData(verifyResult);
+  frontend\app.js:664:        authToken = session.token;
+  frontend\app.js:665:        identity = session.identity;
+  frontend\app.js:666:        return !!(authToken && identity);
+  frontend\app.js:667:    } catch (error) {
+  frontend\app.js:668:        console.warn("Wallet authentication failed:",
+error.message);
+  frontend\app.js:669:        identity = null;
+  frontend\app.js:670:        authToken = null;
+  frontend\app.js:671:        return false;
+  frontend\app.js:672:    }
+  frontend\app.js:673:}
+  frontend\app.js:839:        !!identity;
+  frontend\app.js:840:
+  frontend\app.js:841:
+> frontend\app.js:842:    $("connectWalletBtn")
+  frontend\app.js:843:        ?.classList.toggle(
+  frontend\app.js:844:            "hidden",
+  frontend\app.js:845:            loggedIn
+  frontend\app.js:846:        );
+  frontend\app.js:847:
+  frontend\app.js:848:
+  frontend\app.js:849:    $("logoutWalletBtn")
+  frontend\app.js:850:        ?.classList.toggle(
+  frontend\app.js:851:            "hidden",
+  frontend\app.js:852:            !loggedIn
+  frontend\app.js:853:        );
+  frontend\app.js:854:
+  frontend\app.js:855:
+  frontend\app.js:856:    if ($("sessionLabel")) {
+  frontend\app.js:857:
+  frontend\app.js:8310:                walletAddress = selectedWallet;
+  frontend\app.js:8311:
+  frontend\app.js:8312:                const registered =
+> frontend\app.js:8313:                    await loadIdentity();
+  frontend\app.js:8314:
+  frontend\app.js:8315:                if (!registered) {
+  frontend\app.js:8316:                    logoutApplication();
+  frontend\app.js:8317:
+  frontend\app.js:8318:                    notify(
+  frontend\app.js:8319:                        "The selected MetaMask account is not
+registered in this system.",
+  frontend\app.js:8320:                        "error"
+  frontend\app.js:8321:                    );
+  frontend\app.js:8322:
+  frontend\app.js:8323:                    return;
+  frontend\app.js:8324:                }
+  frontend\app.js:8325:
+  frontend\app.js:8326:                const blockchainAvailable =
+  frontend\app.js:8327:                    await loadBlockchain();
+  frontend\app.js:8328:
+  frontend\app.js:8424:   ========================================================= */
+  frontend\app.js:8425:
+  frontend\app.js:8426:
+> frontend\app.js:8427:async function restoreSession() {
+  frontend\app.js:8428:    const savedWallet =
+  frontend\app.js:8429:        sessionStorage.getItem("lr_wallet");
+  frontend\app.js:8430:
+  frontend\app.js:8431:    if (!savedWallet) {
+  frontend\app.js:8432:        updateSessionUI();
+  frontend\app.js:8433:        renderPublicDashboard();
+  frontend\app.js:8434:        showPage("dashboard");
+  frontend\app.js:8435:        return;
+  frontend\app.js:8436:    }
+  frontend\app.js:8437:
+  frontend\app.js:8438:    try {
+  frontend\app.js:8439:        if (!window.ethereum) {
+  frontend\app.js:8440:            throw new Error(
+  frontend\app.js:8441:                "MetaMask is unavailable. Please reconnect
+your wallet."
+  frontend\app.js:8442:            );
+  frontend\app.js:8470:
+  frontend\app.js:8471:        // Confirm the wallet still has a registered identity.
+  frontend\app.js:8472:        const registered =
+> frontend\app.js:8473:            await loadIdentity();
+  frontend\app.js:8474:
+  frontend\app.js:8475:        if (!registered) {
+  frontend\app.js:8476:            throw new Error(
+  frontend\app.js:8477:                "The saved wallet is no longer registered."
+  frontend\app.js:8478:            );
+  frontend\app.js:8479:        }
+  frontend\app.js:8480:
+  frontend\app.js:8481:        // Check backend availability and current MetaMask
+chain.
+  frontend\app.js:8482:        const blockchainAvailable =
+  frontend\app.js:8483:            await loadBlockchain();
+  frontend\app.js:8484:
+  frontend\app.js:8485:        if (!blockchainAvailable) {
+  frontend\app.js:8486:            throw new Error(
+  frontend\app.js:8487:                "Unable to connect to the blockchain."
+  frontend\app.js:8488:            );
+  frontend\app.js:8530:     * Header
+  frontend\app.js:8531:     */
+  frontend\app.js:8532:
+> frontend\app.js:8533:    $("connectWalletBtn")
+  frontend\app.js:8534:        ?.addEventListener(
+  frontend\app.js:8535:            "click",
+> frontend\app.js:8536:            connectWallet
+  frontend\app.js:8537:        );
+  frontend\app.js:8538:
+  frontend\app.js:8539:
+  frontend\app.js:8540:    $("logoutWalletBtn")
+  frontend\app.js:8541:        ?.addEventListener(
+  frontend\app.js:8542:            "click",
+  frontend\app.js:8543:            logoutApplication
+  frontend\app.js:8544:        );
+  frontend\app.js:8545:
+  frontend\app.js:8546:
+  frontend\app.js:8547:    /*
+  frontend\app.js:8548:     * Forms
+  frontend\app.js:8549:     */
+  frontend\app.js:8550:
+  frontend\app.js:8551:    $("registerForm")
+  frontend\app.js:8641:             * session if one exists.
+  frontend\app.js:8642:             */
+  frontend\app.js:8643:
+> frontend\app.js:8644:            await restoreSession();
+  frontend\app.js:8645:
+  frontend\app.js:8646:
+  frontend\app.js:8647:        } catch (error) {
+  frontend\app.js:8648:
+  frontend\app.js:8649:            console.error(
+  frontend\app.js:8650:                "Application initialization error:",
+  frontend\app.js:8651:                error
+  frontend\app.js:8652:            );
+  frontend\app.js:8653:
+  frontend\app.js:8654:
+  frontend\app.js:8655:            notify(
+  frontend\app.js:8656:                "Application initialization failed.",
+  frontend\app.js:8657:                "error"
+  frontend\app.js:8658:            );
+  frontend\app.js:8659:        }
+  frontend\app.js:9289:
+  frontend\app.js:9290:window.landRegistryApp = {
+  frontend\app.js:9291:
+> frontend\app.js:9292:    connectWallet,
+  frontend\app.js:9293:
+  frontend\app.js:9294:    logoutApplication,
+  frontend\app.js:9295:
+  frontend\app.js:9296:    searchLand,
+  frontend\app.js:9297:
+  frontend\app.js:9298:    loadAllLands,
+  frontend\app.js:9299:
+  frontend\app.js:9300:    loadDashboard,
+  frontend\app.js:9301:
+  frontend\app.js:9302:    loadRequests,
+  frontend\app.js:9303:
+  frontend\app.js:9304:    loadDocuments,
+  frontend\app.js:9305:
+  frontend\app.js:9306:    loadAudit,
+  frontend\app.js:9307:
+  frontend\app.js:9411:window.logoutApplication =
+  frontend\app.js:9412:    logoutApplication;
+  frontend\app.js:9413:
+> frontend\app.js:9414:window.connectWallet =
+> frontend\app.js:9415:    connectWallet;
+  frontend\app.js:9416:
+  frontend\app.js:9417:// =========================================================
+  frontend\app.js:9418:// SUPERVISOR USER MANAGEMENT
+  frontend\app.js:9419:// =========================================================
+  frontend\app.js:9420:
+  frontend\app.js:9421:let supervisorUsers = [];
+  frontend\app.js:9422:let supervisorRegions = [];
+  frontend\app.js:9423:
+  frontend\app.js:9424:function updateSupervisorRegionField() {
+  frontend\app.js:9425:    const role = $("supervisorUserRole")?.value;
+  frontend\app.js:9426:    const regionField = $("supervisorRegionField");
+  frontend\app.js:9427:    const regionSelect = $("supervisorUserRegion");
+  frontend\app.js:9428:
+  frontend\app.js:9429:    if (!regionField || !regionSelect) return;
+  frontend\app.js:9430:
+
+========== SERVER IDENTITY MOUNT ==========
+  backend\server.js:23:    require("./routes/document.routes");
+  backend\server.js:24:const ipfsRoutes =
+  backend\server.js:25:    require("./routes/ipfs.routes");
+> backend\server.js:26:const identityRoutes =
+  backend\server.js:27:    require("./routes/identity.routes");
+  backend\server.js:28:
+  backend\server.js:29:const blockchainRoutes =
+  backend\server.js:30:    require("./routes/blockchain.routes");
+  backend\server.js:31:const userRoutes = require("./routes/user.routes");
+  backend\server.js:76:    ipfsRoutes
+  backend\server.js:77:);
+  backend\server.js:78:app.use(
+> backend\server.js:79:    "/api/identity",
+> backend\server.js:80:    identityRoutes
+  backend\server.js:81:);
+  backend\server.js:82:
+  backend\server.js:83:app.use(
+  backend\server.js:84:    "/api/blockchain",
+  backend\server.js:85:    blockchainRoutes
+
+========== DEPENDENCIES ==========
+{
+  "name": "blockchain-land-record-v2",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node backend/server.js",
+    "dev": "nodemon backend/server.js",
+    "seed": "node database/seed.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@turf/turf": "^7.4.0",
+    "better-sqlite3": "^13.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.1",
+    "ethers": "^6.17.0",
+    "express": "^5.2.1",
+    "multiformats": "^14.0.5",
+    "pdfkit": "^0.20.2",
+    "solc": "^0.8.37"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
+**********************
+Windows PowerShell transcript end
+End time: 20261203013621
+**********************

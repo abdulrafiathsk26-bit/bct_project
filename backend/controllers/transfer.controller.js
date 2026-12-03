@@ -1,12 +1,22 @@
 const requestService =
     require("../services/landTransaction.service");
 
+function requireActorRole(req, res, roles) {
+    if (!req.actor || !roles.includes(req.actor.role)) {
+        res.status(403).json({ status: "error", message: "Your role is not permitted to perform this operation." });
+        return false;
+    }
+    return true;
+}
+
 
 // =========================================================
 // CREATE OWNERSHIP TRANSFER
 // =========================================================
 
 async function proposeTransfer(req, res) {
+
+    if (!requireActorRole(req, res, ["CITIZEN"])) return;
 
     try {
 
@@ -17,10 +27,10 @@ async function proposeTransfer(req, res) {
                 "OWNERSHIP_TRANSFER",
 
             requesterId:
-                req.body.sellerId,
+                req.actor.userId,
 
             sellerId:
-                req.body.sellerId
+                req.actor.userId
         };
 
         const result =
@@ -178,12 +188,15 @@ function getTransfers(req, res) {
 
 async function acceptTransfer(req, res) {
 
+    if (!requireActorRole(req, res, ["CITIZEN"])) return;
+
     try {
 
         const result =
-            await requestService.acceptRequest(
-                req.body
-            );
+            await requestService.acceptRequest({
+                ...req.body,
+                buyerId: req.actor.userId
+            });
 
         return res.json({
 
@@ -226,12 +239,15 @@ async function acceptTransfer(req, res) {
 
 async function reviewTransfer(req, res) {
 
+    if (!requireActorRole(req, res, ["LAND_ADMIN_OFFICER"])) return;
+
     try {
 
         const result =
-            await requestService.reviewRequest(
-                req.body
-            );
+            await requestService.reviewRequest({
+                ...req.body,
+                officerId: req.actor.userId
+            });
 
         return res.json({
 
@@ -274,12 +290,15 @@ async function reviewTransfer(req, res) {
 
 async function approveTransfer(req, res) {
 
+    if (!requireActorRole(req, res, ["LAND_ADMIN_OFFICER"])) return;
+
     try {
 
         const result =
-            await requestService.approveRequest(
-                req.body
-            );
+            await requestService.approveRequest({
+                ...req.body,
+                officerId: req.actor.userId
+            });
 
         return res.json({
 
@@ -322,12 +341,15 @@ async function approveTransfer(req, res) {
 
 async function rejectTransfer(req, res) {
 
+    if (!requireActorRole(req, res, ["LAND_ADMIN_OFFICER"])) return;
+
     try {
 
         const result =
-            await requestService.rejectRequest(
-                req.body
-            );
+            await requestService.rejectRequest({
+                ...req.body,
+                officerId: req.actor.userId
+            });
 
         return res.json({
 

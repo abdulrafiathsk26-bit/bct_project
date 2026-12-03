@@ -5,8 +5,16 @@
 
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-    <title>Blockchain Land Record Management System</title>
+    <title>Land Record Management System</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
 
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css"
+    />
     <link rel="stylesheet" href="style.css" />
   </head>
 
@@ -134,6 +142,22 @@
           Land History
         </button>
 
+                <button
+          class="nav-btn"
+          data-page="users"
+          onclick="showPage('users')"
+        >
+          User Management
+        </button>
+
+        <button id="leasesNavButton" class="nav-btn hidden" data-page="leases" onclick="showPage('leases')">
+          Lease Management
+        </button>
+
+        <button id="zonesNavButton" class="nav-btn hidden" data-page="zones" onclick="showPage('zones')">
+          GIS Zone Management
+        </button>
+
         <button class="nav-btn" data-page="audit" onclick="showPage('audit')">
           Audit
         </button>
@@ -234,22 +258,81 @@
 
                 <input id="registerSurveyNumber" required />
               </div>
+              <!-- GIS PARCEL MAPPING -->
+              <div class="gis-registration-section">
+                <div class="panel-heading">
+                  <div>
+                    <span class="eyebrow">GIS PARCEL MAPPING</span>
+                    <h3>Define Parcel Boundary</h3>
+                    <p>
+                      Draw the land parcel boundary on the map. The geometry
+                      will be used for spatial validation.
+                    </p>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="registerZoneId">GIS Zone</label>
+                  <select id="registerZoneId" required>
+                    <option value="">Select an available zone</option>
+                  </select>
+                </div>
+
+                <div id="parcelMap" class="parcel-map"></div>
+
+                <div class="gis-map-actions">
+                  <button
+                    type="button"
+                    class="btn secondary"
+                    id="clearParcelMap"
+                  >
+                    Clear Boundary
+                  </button>
+                  <span id="parcelMapStatus" class="status-line">
+                    No parcel boundary drawn
+                  </span>
+                </div>
+
+                <div class="gis-summary">
+                  <div>
+                    <span>Calculated Area</span>
+                    <strong id="gisCalculatedArea">—</strong>
+                  </div>
+                  <div>
+                    <span>Centroid Latitude</span>
+                    <strong id="gisCentroidLat">—</strong>
+                  </div>
+                  <div>
+                    <span>Centroid Longitude</span>
+                    <strong id="gisCentroidLng">—</strong>
+                  </div>
+                </div>
+
+                <input type="hidden" id="registerParcelGeoJSON" />
+              </div>
 
               <div class="field">
                 <label> Parcel Area </label>
 
-                <input id="registerParcelArea" type="number" min="0" required />
+                <input
+                  id="registerParcelArea"
+                  type="number"
+                  min="1"
+                  step="1"
+                  readonly
+                  required
+                />
               </div>
 
               <div class="field">
                 <label> Area Unit </label>
 
                 <select id="registerAreaUnit">
-                  <option value="SQ_FT">SQ_FT</option>
-
-                  <option value="SQ_M">SQ_M</option>
-
-                  <option value="ACRE">ACRE</option>
+                  <option value="SQ_FT" selected>Square feet (sq ft)</option>
+                  <option value="SQ_M">Square metres (sq m)</option>
+                  <option value="CENT">Cents</option>
+                  <option value="ACRE">Acres</option>
+                  <option value="HECTARE">Hectares</option>
                 </select>
               </div>
 
@@ -270,11 +353,9 @@
               <div class="field">
                 <label> Land Use </label>
 
-                <input
-                  id="registerLandUse"
-                  placeholder="Example: RESIDENTIAL_USE"
-                  required
-                />
+                <select id="registerLandUse" required>
+                  <option value="">Select permitted land use</option>
+                </select>
               </div>
 
               <div class="field">
@@ -282,8 +363,9 @@
 
                 <input
                   id="registerZone"
-                  placeholder="Example: RESIDENTIAL"
+                  readonly
                   required
+                  placeholder="Selected GIS zone"
                 />
               </div>
 
@@ -296,13 +378,13 @@
               <div class="field">
                 <label> Latitude </label>
 
-                <input id="registerLatitude" type="number" step="any" />
+                <input id="registerLatitude" type="number" step="any" readonly />
               </div>
 
               <div class="field">
                 <label> Longitude </label>
 
-                <input id="registerLongitude" type="number" step="any" />
+                <input id="registerLongitude" type="number" step="any" readonly />
               </div>
 
               <div class="field">
@@ -665,7 +747,282 @@
          AUDIT
     ==================================================== -->
 
-      <section id="page-audit" class="page hidden">
+            <!-- ===================================================
+           SUPERVISOR USER MANAGEMENT
+      ==================================================== -->
+
+      <section id="page-users" class="page hidden">
+
+        <div class="page-heading">
+          <div>
+            <span class="eyebrow">SUPERVISORY AUTHORITY</span>
+            <h2>User Management</h2>
+            <p>Register users and manage their system access.</p>
+          </div>
+
+          <button
+            class="btn secondary"
+            type="button"
+            onclick="loadUserManagement()"
+          >
+            Refresh Users
+          </button>
+        </div>
+
+        <div class="panel supervisor-user-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">NEW ACCOUNT</span>
+              <h3>Register a User</h3>
+              <p>Assign a citizen or land administration officer role.</p>
+            </div>
+          </div>
+
+          <form id="supervisorUserForm">
+            <div class="form-grid">
+
+              <div class="field">
+                <label for="supervisorUserName">Full Name</label>
+                <input
+                  id="supervisorUserName"
+                  type="text"
+                  minlength="2"
+                  maxlength="100"
+                  placeholder="Enter user's full name"
+                  required
+                >
+              </div>
+
+              <div class="field">
+                <label for="supervisorUserWallet">Wallet Address</label>
+                <input
+                  id="supervisorUserWallet"
+                  type="text"
+                  placeholder="0x..."
+                  autocomplete="off"
+                  required
+                >
+              </div>
+
+              <div class="field">
+                <label for="supervisorUserRole">Account Role</label>
+                <select id="supervisorUserRole" required>
+                  <option value="CITIZEN">Citizen</option>
+                  <option value="LAND_ADMIN_OFFICER">
+                    Land Administration Officer
+                  </option>
+                </select>
+              </div>
+
+              <div
+                class="field hidden"
+                id="supervisorRegionField"
+              >
+                <label for="supervisorUserRegion">Administrative Region</label>
+                <select id="supervisorUserRegion">
+                  <option value="">Loading regions...</option>
+                </select>
+              </div>
+
+              <div class="field field-wide">
+                <button
+                  class="btn primary"
+                  id="supervisorRegisterButton"
+                  type="submit"
+                >
+                  Register User
+                </button>
+              </div>
+
+            </div>
+          </form>
+        </div>
+
+        <div class="panel supervisor-user-panel">
+
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">REGISTERED ACCOUNTS</span>
+              <h3>System Users</h3>
+              <p>Review user roles, assigned regions and account status.</p>
+            </div>
+          </div>
+
+          <div class="field supervisor-user-search">
+            <label for="supervisorUserSearch">Search Users</label>
+            <input
+              id="supervisorUserSearch"
+              type="search"
+              placeholder="Search by name, wallet, role or region..."
+            >
+          </div>
+
+          <div id="supervisorUserTableContainer">
+            <div class="empty">
+              <h3>Loading users</h3>
+              <p>Registered accounts will appear here.</p>
+            </div>
+          </div>
+
+        </div>
+
+      </section>
+<section id="page-leases" class="page hidden">
+  <div class="page-heading">
+    <div>
+      <span class="eyebrow">SUPERVISORY AUTHORITY</span>
+      <h2>Lease Management</h2>
+      <p>Create, renew, terminate and finalize land leases without changing land ownership.</p>
+    </div>
+    <button class="btn secondary" type="button" onclick="loadLeaseManagement()">Refresh leases</button>
+  </div>
+
+  <div class="panel supervisor-user-panel">
+    <div class="panel-heading">
+      <div>
+        <span class="eyebrow">NEW LEASE</span>
+        <h3>Create a lease</h3>
+        <p>Only active citizens can be lessees. The land must belong to the selected active zone with leasing allowed.</p>
+      </div>
+    </div>
+    <form id="leaseCreateForm">
+      <div class="form-grid">
+        <div class="field">
+          <label for="leaseLandId">Land ID</label>
+          <select id="leaseLandId" required><option value="">Select registered land</option></select>
+        </div>
+        <div class="field">
+          <label for="leaseZoneId">Zone ID</label>
+          <select id="leaseZoneId" required><option value="">Select active zone</option></select>
+        </div>
+        <div class="field">
+          <label for="leaseLesseeId">Citizen User ID</label>
+          <select id="leaseLesseeId" required><option value="">Select active citizen</option></select>
+        </div>
+        <div class="field">
+          <label for="leaseStartDate">Start date</label>
+          <input id="leaseStartDate" type="date" required>
+        </div>
+        <div class="field">
+          <label for="leaseEndDate">End date (inclusive)</label>
+          <input id="leaseEndDate" type="date" required>
+        </div>
+        <div class="field field-wide">
+          <button id="createLeaseButton" class="btn primary" type="submit">Create lease</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <div class="panel supervisor-user-panel">
+    <div class="panel-heading">
+      <div>
+        <span class="eyebrow">LEASE REGISTER</span>
+        <h3>Recorded leases</h3>
+      </div>
+    </div>
+    <div id="leaseTableContainer">
+      <div class="empty"><h3>No leases loaded</h3><p>Refresh to load lease records.</p></div>
+    </div>
+  </div>
+</section>
+
+
+      <!-- ===================================================
+           GIS ZONE MANAGEMENT — SUPERVISORY AUTHORITY
+      ==================================================== -->
+      <section id="page-zones" class="page hidden">
+        <div class="page-heading">
+          <div>
+            <span class="eyebrow">SUPERVISORY AUTHORITY</span>
+            <h2>GIS Zone Management</h2>
+            <p>Create and maintain region-scoped zones. Officers can register parcels only inside active zones assigned to their region.</p>
+          </div>
+        </div>
+
+        <div class="panel supervisor-user-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">NEW ZONE</span>
+              <h3>Create a zone</h3>
+              <p>Draw the zone boundary on the map, choose its permitted land classification, and set the lease policy.</p>
+            </div>
+          </div>
+          <form id="zoneCreateForm">
+            <div class="form-grid">
+              <div class="field">
+                <label for="zoneRegionId">District / Region</label>
+                <select id="zoneRegionId" required>
+                  <option value="">Loading regions...</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="zoneName">Zone name</label>
+                <input id="zoneName" required maxlength="100" placeholder="e.g. North Residential Zone">
+              </div>
+              <div class="field">
+                <label for="zoneAllowedLandType">Allowed land type</label>
+                <select id="zoneAllowedLandType" required>
+                  <option value="RESIDENTIAL">Residential</option>
+                  <option value="COMMERCIAL">Commercial</option>
+                  <option value="INDUSTRIAL">Industrial</option>
+                  <option value="AGRICULTURAL">Agricultural</option>
+                  <option value="PRIVATE">Private</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="zoneLeasePolicy">Lease policy</label>
+                <select id="zoneLeasePolicy" required>
+                  <option value="ALLOWED">Leasing allowed</option>
+                  <option value="BANNED">Leasing prohibited</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="zoneAreaUnit">Zone area unit</label>
+                <select id="zoneAreaUnit">
+                  <option value="SQ_FT" selected>Square feet (sq ft)</option>
+                  <option value="ACRE">Acres</option>
+                  <option value="HECTARE">Hectares</option>
+                </select>
+              </div>
+            </div>
+            <div class="field field-wide zone-map-field">
+              <label>Zone boundary</label>
+              <div id="zoneMap" class="zone-map"></div>
+              <div class="gis-map-actions">
+                <button class="btn secondary" type="button" id="clearZoneMap">Clear boundary</button>
+                <span id="zoneMapStatus" class="status-line">Draw a polygon to define the zone</span>
+              </div>
+              <div class="gis-summary">
+                <div><span>Boundary area</span><strong id="zoneCalculatedArea">—</strong></div>
+                <div><span>Center latitude</span><strong id="zoneCenterLat">—</strong></div>
+                <div><span>Center longitude</span><strong id="zoneCenterLng">—</strong></div>
+              </div>
+              <input type="hidden" id="zoneGeoJSON">
+            </div>
+            <div class="form-actions">
+              <button id="createZoneButton" class="btn primary" type="submit">Create GIS Zone</button>
+              <button class="btn secondary" type="reset" id="resetZoneForm">Reset</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel supervisor-user-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">ZONE REGISTER</span>
+              <h3>Existing zones</h3>
+              <p>Review zone boundaries and leasing policies.</p>
+            </div>
+            <button class="btn secondary" type="button" onclick="loadZoneManagement()">Refresh zones</button>
+          </div>
+          <div id="zoneTableContainer">
+            <div class="empty"><h3>Loading zones...</h3></div>
+          </div>
+        </div>
+      </section>
+
+<section id="page-audit" class="page hidden">
         <div class="page-heading">
           <div>
             <span class="eyebrow"> SYSTEM AUDIT </span>
@@ -698,9 +1055,9 @@
 
     <footer class="footer">
       <div>
-        <strong> Blockchain Land Record Management System </strong>
+        <strong> Land Record Management System </strong>
 
-        <span> V2 Prototype </span>
+        <span> Prototype </span>
       </div>
 
       <span>
@@ -712,6 +1069,9 @@
        JAVASCRIPT
   ====================================================== -->
 
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

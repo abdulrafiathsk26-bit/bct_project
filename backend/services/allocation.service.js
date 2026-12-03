@@ -438,6 +438,22 @@ async function allocateLand(
 
     }
 
+    const allocatedLand = await getBlockchainLand(landId);
+
+if (
+    !allocatedLand ||
+    allocatedLand[10] !== true ||
+    String(allocatedLand[0]) !== String(landId) ||
+    String(allocatedLand[8]).toLowerCase() !==
+        citizen.walletAddress.toLowerCase() ||
+    Number(allocatedLand[9]) !== 2
+) {
+    fail(
+        "Blockchain allocation could not be verified. SQLite was not updated.",
+        409
+    );
+}
+
 
     // =====================================================
     // DATABASE UPDATE

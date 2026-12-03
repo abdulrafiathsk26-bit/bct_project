@@ -1,104 +1,148 @@
+const { CID } = require("multiformats/cid");
 const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
 
-const IPFS_API_URL =
-    "http://127.0.0.1:5001/api/v0";
+const IPFS_API_URL = (
+    process.env.IPFS_API_URL ||
+    "http://127.0.0.1:5001/api/v0"
+).replace(/\/+$/, "");
 
-async function uploadFileToIPFS(filePath) {
+async function ipfsRequest(endpoint, options = {}) {
+    let response;
 
-    if (!fs.existsSync(filePath)) {
-        throw new Error(
-            `File not found: ${filePath}`
-        );
-    }
-
-    const fileBuffer =
-        fs.readFileSync(filePath);
-
-    const boundary =
-        "----LandRecordIPFSBoundary";
-
-    const header =
-        Buffer.from(
-            `--${boundary}\r\n` +
-            `Content-Disposition: form-data; name="file"; filename="document.pdf"\r\n` +
-            `Content-Type: application/pdf\r\n\r\n`
-        );
-
-    const footer =
-        Buffer.from(
-            `\r\n--${boundary}--\r\n`
-        );
-
-    const body =
-        Buffer.concat([
-            header,
-            fileBuffer,
-            footer
-        ]);
-
-    const response =
-        await fetch(
-            `${IPFS_API_URL}/add`,
+    try {
+        response = await fetch(
+            `${IPFS_API_URL}/${endpoint}`,
             {
-                method: "POST",
+                ...options,
                 headers: {
-                    "Content-Type":
-                        `multipart/form-data; boundary=${boundary}`,
-                    "Origin":
-                        "http://127.0.0.1:5001"
+                    Origin: "http://127.0.0.1:5001",
+                    ...(options.headers || {})
                 },
-                body
+                signal: AbortSignal.timeout(30000)
             }
         );
-
-    if (!response.ok) {
-        const errorText =
-            await response.text();
-
+    } catch (error) {
         throw new Error(
-            `IPFS upload failed: ${response.status} ${errorText}`
+            `Cannot connect to IPFS at ${IPFS_API_URL}: ${error.message}`
         );
     }
 
-    const responseText =
-        await response.text();
+    if (!response.ok) {
+        const message = await response.text();
 
-    const result =
-        JSON.parse(
-            responseText.trim().split("\n").pop()
+        throw new Error(
+            `IPFS ${endpoint} failed (${response.status}): ${message}`
         );
+    }
 
+    return response;
+}
+
+function validateCid(cid) {
+    if (typeof cid !== "string" || !cid.trim()) {
+        throw new Error("IPFS did not return a CID string.");
+    }
+
+    const value = cid.trim();
+
+    try {
+        const parsed = CID.parse(value);
+
+        return parsed.toString();
+    } catch (error) {
+        throw new Error(
+            `IPFS returned an invalid CID: ${value}. ${error.message}`
+        );
+    }
+}
+
+async function uploadFileToIPFS(filePath) {
+    if (!filePath || !fs.existsSync(filePath)) {
+        throw new Error("Document file does not exist.");
+    }
+
+    const fileBuffer = fs.readFileSync(filePath);
+    const filename = path.basename(filePath);
+
+    const form = new FormData();
+
+    form.append(
+        "file",
+        new Blob([fileBuffer], {
+            type: "application/pdf"
+        }),
+        filename
+    );
+
+    const response = await ipfsRequest(
+        "add?pin=true",
+        {
+            method: "POST",
+            body: form
+        }
+    );
+
+    const responseText = await response.text();
+    const lines = responseText
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean);
+
+    let result;
+
+    try {
+        result = JSON.parse(lines[lines.length - 1]);
+    } catch {
+        throw new Error(
+            "IPFS returned an invalid upload response."
+        );
+    }
+
+    if (!result.Hash) {
+        throw new Error(
+            "IPFS upload response did not contain a CID."
+        );
+    }
+
+    console.log("IPFS RAW UPLOAD RESPONSE:", result);
+    console.log("IPFS RETURNED HASH:", JSON.stringify(result.Hash));
     return {
-        cid: result.Hash,
-        name: result.Name,
-        size: result.Size
+        cid: validateCid(result.Hash),
+        name: result.Name || filename,
+        size: result.Size || String(fileBuffer.length),
+        sha256: crypto
+            .createHash("sha256")
+            .update(fileBuffer)
+            .digest("hex")
     };
 }
 
+async function getFileFromIPFS(cid) {
+    const validCid = validateCid(cid);
+
+    const response = await ipfsRequest(
+        `cat?arg=${encodeURIComponent(validCid)}`,
+        { method: "POST" }
+    );
+
+    return Buffer.from(
+        await response.arrayBuffer()
+    );
+}
+
 async function getIPFSStatus() {
-
-    const response =
-        await fetch(
-            `${IPFS_API_URL}/id`,
-            {
-                method: "POST",
-                headers: {
-                    "Origin":
-                        "http://127.0.0.1:5001"
-                }
-            }
-        );
-
-    if (!response.ok) {
-        throw new Error(
-            `IPFS status failed: ${response.status}`
-        );
-    }
+    const response = await ipfsRequest(
+        "id",
+        { method: "POST" }
+    );
 
     return response.json();
 }
 
 module.exports = {
     uploadFileToIPFS,
+    getFileFromIPFS,
     getIPFSStatus
 };

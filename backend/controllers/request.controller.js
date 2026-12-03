@@ -296,6 +296,53 @@ async function approveRequest(req, res) {
 
 
 // =========================================================
+// RECOVER FINAL DOCUMENT
+// =========================================================
+
+async function recoverFinalDocument(req, res) {
+
+    try {
+
+        const result =
+            await requestService.recoverFinalDocument(
+                req.body
+            );
+
+        res.json({
+
+            status: "success",
+
+            message:
+                result.documentStatus === "ALREADY_EXISTS"
+                    ? "Final document already exists."
+                    : "Final document recovered successfully.",
+
+            data: result
+
+        });
+
+    } catch (error) {
+
+        console.error(
+            "Recover final document error:",
+            error.stack || error.message
+        );
+
+        res.status(
+            error.statusCode || 500
+        ).json({
+
+            status: "error",
+
+            message:
+                error.message
+
+        });
+
+    }
+
+}
+// =========================================================
 // REJECT REQUEST
 // =========================================================
 
@@ -404,6 +451,9 @@ module.exports = {
     acceptRequest,
     reviewRequest,
     approveRequest,
+
+    recoverFinalDocument,
+
     rejectRequest,
 
     getLandHistory

@@ -1,0 +1,70 @@
+{
+  "generatedAt": "2026-12-03T13:41:01.669Z",
+  "provider": "APSAC/APSSDI",
+  "services": [
+    {
+      "workspace": "Andhra-DistrictBnd",
+      "url": "https://apsac.ap.gov.in/geoserver/Andhra-DistrictBnd/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "status": "UNAVAILABLE",
+      "error": "404  from https://apsac.ap.gov.in/geoserver/Andhra-DistrictBnd/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "layers": []
+    },
+    {
+      "workspace": "Andhra-RoadNetwork",
+      "url": "https://apsac.ap.gov.in/geoserver/Andhra-RoadNetwork/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "status": "UNAVAILABLE",
+      "error": "404  from https://apsac.ap.gov.in/geoserver/Andhra-RoadNetwork/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "layers": []
+    },
+    {
+      "workspace": "Andhra-NationalHighway",
+      "url": "https://apsac.ap.gov.in/geoserver/Andhra-NationalHighway/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "status": "UNAVAILABLE",
+      "error": "404  from https://apsac.ap.gov.in/geoserver/Andhra-NationalHighway/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "layers": []
+    },
+    {
+      "workspace": "Andhra-StateHighway",
+      "url": "https://apsac.ap.gov.in/geoserver/Andhra-StateHighway/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "status": "UNAVAILABLE",
+      "error": "404  from https://apsac.ap.gov.in/geoserver/Andhra-StateHighway/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "layers": []
+    },
+    {
+      "workspace": "Andhra-MajorRiver",
+      "url": "https://apsac.ap.gov.in/geoserver/Andhra-MajorRiver/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "status": "UNAVAILABLE",
+      "error": "404  from https://apsac.ap.gov.in/geoserver/Andhra-MajorRiver/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "layers": []
+    },
+    {
+      "workspace": "Andhra-River",
+      "url": "https://apsac.ap.gov.in/geoserver/Andhra-River/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "status": "UNAVAILABLE",
+      "error": "404  from https://apsac.ap.gov.in/geoserver/Andhra-River/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "layers": []
+    },
+    {
+      "workspace": "Andhra-Reservoirs",
+      "url": "https://apsac.ap.gov.in/geoserver/Andhra-Reservoirs/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "status": "UNAVAILABLE",
+      "error": "404  from https://apsac.ap.gov.in/geoserver/Andhra-Reservoirs/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "layers": []
+    },
+    {
+      "workspace": "Andhra-Tank",
+      "url": "https://apsac.ap.gov.in/geoserver/Andhra-Tank/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "status": "UNAVAILABLE",
+      "error": "404  from https://apsac.ap.gov.in/geoserver/Andhra-Tank/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "layers": []
+    },
+    {
+      "workspace": "Andhra-InlandWaterways",
+      "url": "https://apsac.ap.gov.in/geoserver/Andhra-InlandWaterways/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "status": "UNAVAILABLE",
+      "error": "404  from https://apsac.ap.gov.in/geoserver/Andhra-InlandWaterways/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "layers": []
+    }
+  ],
+  "note": "WMS is a visual map service. Server-side symbology may not be recolourable from Leaflet; inspect actual layer styles and label content before enabling."
+}

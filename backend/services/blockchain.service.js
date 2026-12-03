@@ -15,12 +15,12 @@ const {
 
 const deploymentPath = path.join(
     __dirname,
-    "../../deployment/output/LandRegistryV2.json"
+    "../../deployment/output/LandRegistry.json"
 );
 
 if (!fs.existsSync(deploymentPath)) {
     throw new Error(
-        "LandRegistryV2 deployment artifact not found. Deploy the V2 contract first."
+        "LandRegistry deployment artifact not found. Compile and deploy the LandRegistry contract first."
     );
 }
 
@@ -35,7 +35,7 @@ try {
     );
 } catch (error) {
     throw new Error(
-        `Unable to read LandRegistryV2 deployment artifact: ${error.message}`
+        `Unable to read LandRegistry deployment artifact: ${error.message}`
     );
 }
 
@@ -45,7 +45,7 @@ if (
     !deployment.abi
 ) {
     throw new Error(
-        "Invalid LandRegistryV2 deployment artifact."
+        "Invalid LandRegistry deployment artifact."
     );
 }
 
@@ -153,38 +153,50 @@ function requireHash(
 }
 
 
-function requireNonNegativeNumber(
-    value,
-    fieldName
-) {
+function requirePositiveNumber(value, fieldName) {
+    if (
+        value === undefined ||
+        value === null ||
+        String(value).trim() === ""
+    ) {
+        throw new Error(`${fieldName} is required.`);
+    }
 
-    requireValue(
-        value,
-        fieldName
-    );
-
-    const numberValue =
-        Number(value);
+    const numberValue = Number(value);
 
     if (
-        !Number.isFinite(
-            numberValue
-        )
+        !Number.isSafeInteger(numberValue) ||
+        numberValue <= 0
     ) {
         throw new Error(
-            `${fieldName} must be a valid number.`
+            `${fieldName} must be a positive safe integer because the contract stores it as uint256.`
         );
     }
 
+    return numberValue;
+}
+function requireNonNegativeNumber(value, fieldName) {
     if (
+        value === undefined ||
+        value === null ||
+        String(value).trim() === ""
+    ) {
+        throw new Error(`${fieldName} is required.`);
+    }
+
+    const numberValue = Number(value);
+
+    if (
+        !Number.isSafeInteger(numberValue) ||
         numberValue < 0
     ) {
         throw new Error(
-            `${fieldName} cannot be negative.`
+            `${fieldName} must be a non-negative whole number.`
         );
     }
-}
 
+    return numberValue;
+}
 
 function transactionResult(
     receipt
@@ -207,46 +219,55 @@ function transactionResult(
 // =========================================================
 
 async function validateNetwork() {
+    const network = await provider.getNetwork();
 
-    const network =
-        await provider.getNetwork();
-
-    const actualChainId =
-        network.chainId.toString();
+    const actualChainId = network.chainId.toString();
 
     /*
      * Ganache exposes:
-     *
      * eth_chainId -> 1337
      * net_version -> 5778
      *
-     * EXPECTED_NETWORK_ID in this project
-     * represents the Ganache network ID.
+     * EXPECTED_NETWORK_ID represents
+     * the Ganache network ID in this project.
      */
 
-    const actualNetworkId =
-        await provider.send(
-            "net_version",
-            []
-        );
+    const actualNetworkId = await provider.send(
+        "net_version",
+        []
+    );
 
-    const expectedNetworkId =
-        String(
-            EXPECTED_NETWORK_ID
-        );
+    const expectedNetworkId = String(EXPECTED_NETWORK_ID);
 
-    if (
-        String(actualNetworkId) !==
-        expectedNetworkId
-    ) {
+    // 1. Verify the connected Ganache network ID.
+    if (String(actualNetworkId) !== expectedNetworkId) {
         throw new Error(
             `Wrong blockchain network. Expected network ID ${expectedNetworkId}, but connected to network ID ${actualNetworkId}. Chain ID: ${actualChainId}.`
         );
     }
 
+    // 2. Verify the deployment artifact's network ID.
+    if (
+        deployment.networkId &&
+        String(deployment.networkId) !== String(actualNetworkId)
+    ) {
+        throw new Error(
+            `Deployment artifact belongs to network ${deployment.networkId}, but connected network is ${actualNetworkId}.`
+        );
+    }
+
+    // 3. Verify the deployment artifact's chain ID.
+    if (
+        deployment.chainId &&
+        String(deployment.chainId) !== String(actualChainId)
+    ) {
+        throw new Error(
+            `Deployment artifact belongs to chain ${deployment.chainId}, but connected chain is ${actualChainId}.`
+        );
+    }
+
     return network;
 }
-
 // =========================================================
 // SIGNER
 // =========================================================
@@ -391,7 +412,7 @@ async function getContractInfo() {
 
         contractName:
             deployment.contractName ||
-            "LandRegistryV2",
+            "LandRegistry",
 
         contractAddress,
 
@@ -536,43 +557,6 @@ async function getBlockchainDocument(
 }
 
 // =========================================================
-// WRITE — ASSIGN SUPERVISOR
-// =========================================================
-
-async function assignSupervisor(
-    walletAddress
-) {
-
-    requireWallet(
-        walletAddress
-    );
-
-    const writableContract =
-        await getWritableContract(
-            walletAddress
-        );
-
-    const tx =
-        await writableContract.assignSupervisor(
-            walletAddress
-        );
-
-    const receipt =
-        await tx.wait();
-
-    return {
-
-        transactionHash:
-            transactionResult(
-                receipt
-            ),
-
-        walletAddress
-
-    };
-}
-
-// =========================================================
 // WRITE — ASSIGN OFFICER
 // =========================================================
 
@@ -668,6 +652,24 @@ async function assignCitizen(
 }
 
 // =========================================================
+// WRITE — REVOKE USER ROLE
+// =========================================================
+
+async function revokeUserRole(supervisorWallet, userWallet) {
+    requireWallet(supervisorWallet);
+    requireWallet(userWallet);
+
+    const writableContract = await getWritableContract(supervisorWallet);
+    const tx = await writableContract.revokeUser(userWallet);
+    const receipt = await tx.wait();
+
+    return {
+        transactionHash: transactionResult(receipt),
+        walletAddress: userWallet
+    };
+}
+
+// =========================================================
 // WRITE — REGISTER LAND
 // =========================================================
 
@@ -697,10 +699,10 @@ async function registerLand(
         "Survey number"
     );
 
-    requireNonNegativeNumber(
-        parcelArea,
-        "Parcel area"
-    );
+    const validatedArea = requirePositiveNumber(
+    parcelArea,
+    "Parcel area"
+     );
 
     requireValue(
         areaUnit,
@@ -729,9 +731,7 @@ async function registerLand(
 
             surveyNumber,
 
-            String(
-                parcelArea
-            ),
+            String(validatedArea),
 
             areaUnit,
 
@@ -1308,6 +1308,62 @@ async function anchorDocument(
 }
 
 // =========================================================
+// WRITE — LEASE LIFECYCLE
+// =========================================================
+
+async function createLeaseOnBlockchain(supervisorWallet, lease) {
+    requireWallet(supervisorWallet);
+    requireValue(lease.leaseId, "Lease ID");
+    requireValue(lease.landId, "Land ID");
+    requireWallet(lease.lessorWallet);
+    requireWallet(lease.lesseeWallet);
+    const startsAt = requirePositiveNumber(lease.startsAt, "Lease start timestamp");
+    const expiresAt = requirePositiveNumber(lease.expiresAt, "Lease expiry timestamp");
+    if (expiresAt <= startsAt) throw new Error("Lease expiry must follow its start.");
+    const writable = await getWritableContract(supervisorWallet);
+    const tx = await writable.createLease(
+        lease.leaseId, lease.landId, lease.lessorWallet,
+        lease.lesseeWallet, startsAt, expiresAt
+    );
+    const receipt = await tx.wait();
+    return { transactionHash: transactionResult(receipt) };
+}
+
+async function renewLeaseOnBlockchain(supervisorWallet, lease) {
+    requireWallet(supervisorWallet);
+    requireValue(lease.leaseId, "New lease ID");
+    requireValue(lease.previousLeaseId, "Previous lease ID");
+    const startsAt = requirePositiveNumber(lease.startsAt, "Lease start timestamp");
+    const expiresAt = requirePositiveNumber(lease.expiresAt, "Lease expiry timestamp");
+    if (expiresAt <= startsAt) throw new Error("Lease expiry must follow its start.");
+    const writable = await getWritableContract(supervisorWallet);
+    const tx = await writable.renewLease(
+        lease.leaseId, lease.previousLeaseId, startsAt, expiresAt
+    );
+    const receipt = await tx.wait();
+    return { transactionHash: transactionResult(receipt) };
+}
+
+async function terminateLeaseOnBlockchain(supervisorWallet, leaseId, reason) {
+    requireWallet(supervisorWallet);
+    requireValue(leaseId, "Lease ID");
+    requireValue(reason, "Termination reason");
+    const writable = await getWritableContract(supervisorWallet);
+    const tx = await writable.terminateLease(leaseId, reason);
+    const receipt = await tx.wait();
+    return { transactionHash: transactionResult(receipt) };
+}
+
+async function finalizeLeaseExpiryOnBlockchain(walletAddress, leaseId) {
+    requireWallet(walletAddress);
+    requireValue(leaseId, "Lease ID");
+    const writable = await getWritableContract(walletAddress);
+    const tx = await writable.finalizeLeaseExpiry(leaseId);
+    const receipt = await tx.wait();
+    return { transactionHash: transactionResult(receipt) };
+}
+
+// =========================================================
 // EXPORTS
 // =========================================================
 
@@ -1343,9 +1399,9 @@ module.exports = {
 
     getBlockchainDocument,
 
-    assignSupervisor,
-
     assignOfficer,
+
+    revokeUserRole,
 
     assignCitizen,
 
@@ -1367,6 +1423,11 @@ module.exports = {
 
     rejectLandUpdate,
 
-    anchorDocument
+    anchorDocument,
+
+    createLeaseOnBlockchain,
+    renewLeaseOnBlockchain,
+    terminateLeaseOnBlockchain,
+    finalizeLeaseExpiryOnBlockchain
 
 };

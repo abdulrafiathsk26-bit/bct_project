@@ -1,5 +1,6 @@
 require("dotenv").config();
-
+const { migrateGISSchema } = require("../database/gis.migration");
+migrateGISSchema();
 const {
     getLandHistory
 } = require("./services/landTransaction.service");
@@ -12,9 +13,6 @@ const allocationRoutes =
 const {
     getBlockchainStatus
 } = require("./services/blockchain.service");
-const {
-    getIdentityByWallet
-} = require("./services/identity.service");
 const app = express();
 const orderRoutes =
     require("./routes/order.routes");
@@ -33,6 +31,7 @@ const blockchainRoutes =
 const userRoutes = require("./routes/user.routes");
 const requestRoutes =
     require("./routes/request.routes");
+const gisRoutes = require("./routes/gis.routes");
 // --------------------------------------------------
 // Configuration
 // --------------------------------------------------
@@ -43,7 +42,7 @@ const APP_NAME =
     process.env.APP_NAME || "Blockchain Land Record Management System";
 
 const APP_VERSION =
-    process.env.APP_VERSION || "2.0.0";
+    process.env.APP_VERSION || "1.0.0";
 
 // --------------------------------------------------
 // Middleware
@@ -90,6 +89,7 @@ app.use(
     "/api/requests",
     requestRoutes
 );
+app.use("/api/gis", gisRoutes);
 // --------------------------------------------------
 // Land History
 // --------------------------------------------------
@@ -155,7 +155,7 @@ app.get(
 app.get("/api/health", (req, res) => {
     res.json({
         status: "ok",
-        message: "V2 backend is running",
+        message: "Land registry backend is running",
         application: APP_NAME,
         version: APP_VERSION,
         timestamp: new Date().toISOString()
@@ -190,49 +190,13 @@ app.get("/api/blockchain/status", async (req, res) => {
 });
 
 // --------------------------------------------------
-// Identity Lookup
-// --------------------------------------------------
-
-app.get("/api/identity/:walletAddress", (req, res) => {
-    try {
-        const { walletAddress } = req.params;
-
-        const identity =
-            getIdentityByWallet(walletAddress);
-
-        if (!identity) {
-            return res.status(404).json({
-                status: "not_found",
-                message: "Wallet is not registered"
-            });
-        }
-
-        res.json({
-            status: "found",
-            identity
-        });
-
-    } catch (error) {
-        console.error(
-            "Identity lookup error:",
-            error.message
-        );
-
-        res.status(500).json({
-            status: "error",
-            message: "Identity lookup failed"
-        });
-    }
-});
-
-// --------------------------------------------------
 // Server Start
 // --------------------------------------------------
 
 app.listen(PORT, () => {
     console.log("==============================================");
     console.log(" Blockchain Land Record Management System");
-    console.log(" V2 Backend");
+    console.log(" Land Registry Backend");
     console.log("==============================================");
     console.log(`Server: http://localhost:${PORT}`);
     console.log(`Health: http://localhost:${PORT}/api/health`);

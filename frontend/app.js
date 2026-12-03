@@ -1,12 +1,42 @@
 /* =========================================================
    BLOCKCHAIN LAND RECORD MANAGEMENT SYSTEM
-   FRONTEND V2
+   FRONTEND
    ========================================================= */
 
-const API_BASE = "http://localhost:3000/api";
+
+/* =========================================================
+   BLOCKCHAIN LAND RECORD MANAGEMENT SYSTEM
+   FRONTEND
+   ========================================================= */
+
+const API_BASE = (() => {
+
+    // The frontend must be served over HTTP/HTTPS.
+    if (
+        window.location.protocol !== "http:" &&
+        window.location.protocol !== "https:"
+    ) {
+        return null;
+    }
+
+    // Frontend served directly by the backend.
+    if (window.location.port === "3000") {
+        return `${window.location.origin}/api`;
+    }
+
+    // Frontend served by Live Server or another HTTP server.
+    // Backend is expected on port 3000 of the same machine.
+    return (
+        `${window.location.protocol}//` +
+        `${window.location.hostname}:3000/api`
+    );
+
+})();
+
 
 let walletAddress = null;
 let identity = null;
+let authToken = null;
 let blockchainStatus = null;
 let citizens = [];
 let currentRequests = [];
@@ -212,6 +242,8 @@ function configureNavigation() {
 
             history:
                 "Land History",
+            users:
+                "User Management",
 
             audit:
                 "System Audit"
@@ -261,10 +293,10 @@ function regionLabel(regionId) {
     const regions = {
 
         "REGION-01":
-            "Riverland Zone",
+            "Krishna",
 
         "REGION-02":
-            "Greenfield Zone"
+            "NTR"
     };
 
     return (
@@ -374,11 +406,20 @@ function notify(message, type = "info") {
    API
    ========================================================= */
 
+
 async function api(
     path,
     options = {}
 ) {
 
+    // STOP if API_BASE could not be initialized.
+    if (!API_BASE) {
+        throw new Error(
+            "Open the frontend through Live Server or the backend HTTP server."
+        );
+    }
+
+    // SEND REQUEST TO BACKEND
     const response =
         await fetch(
             `${API_BASE}${path}`,
@@ -389,6 +430,7 @@ async function api(
                     "Content-Type":
                         "application/json",
 
+                    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
                     ...(options.headers || {})
                 }
             }
@@ -413,7 +455,6 @@ async function api(
         };
     }
 
-
     if (!response.ok) {
 
         const error =
@@ -432,15 +473,71 @@ async function api(
     return result;
 }
 
+// =========================================================
+// META MASK WALLET SIGNATURE
+// =========================================================
+
+
+async function requestWalletSignature(address, serverMessage = null) {
+    const message = serverMessage || [
+        "Blockchain Land Record Management System",
+        "",
+        "Wallet ownership confirmation",
+        `Wallet: ${address}`,
+        `Origin: ${window.location.origin}`,
+        `Timestamp: ${new Date().toISOString()}`,
+        "",
+        "Sign this message to confirm that you control this wallet.",
+        "This signature does not submit a blockchain transaction."
+    ].join("\n");
+
+    try {
+        // Convert UTF-8 message to hexadecimal for personal_sign.
+        const messageBytes =
+            new TextEncoder().encode(message);
+
+        const messageHex =
+            "0x" +
+            Array.from(messageBytes)
+                .map(byte =>
+                    byte.toString(16).padStart(2, "0")
+                )
+                .join("");
+
+        const signature =
+            await window.ethereum.request({
+                method: "personal_sign",
+                params: [
+                    messageHex,
+                    address
+                ]
+            });
+
+        if (!signature) {
+            throw new Error(
+                "Wallet signature was not returned."
+            );
+        }
+
+        return signature;
+
+    } catch (error) {
+        if (error.code === 4001) {
+            throw new Error(
+                "Wallet signature was rejected. Login cancelled."
+            );
+        }
+
+        throw error;
+    }
+}
 
 /* =========================================================
    WALLET / LOGIN
    ========================================================= */
 
 async function connectWallet() {
-
     if (!window.ethereum) {
-
         notify(
             "MetaMask is not installed.",
             "error"
@@ -449,139 +546,131 @@ async function connectWallet() {
         return;
     }
 
-
     try {
-
         const accounts =
             await window.ethereum.request({
-                method:
-                    "eth_requestAccounts"
+                method: "eth_requestAccounts"
             });
 
-
-        if (
-            !accounts ||
-            !accounts.length
-        ) {
-
+        if (!accounts || !accounts.length) {
             throw new Error(
                 "No MetaMask account was selected."
             );
         }
 
-
-        walletAddress =
+        const selectedWallet =
             accounts[0].toLowerCase();
 
+        // Do not save the new wallet to sessionStorage yet.
+        walletAddress = selectedWallet;
 
-        sessionStorage.setItem(
-            "lr_wallet",
-            walletAddress
-        );
-
-
+        // Confirm that this wallet has a registered identity.
         const registered =
             await loadIdentity();
 
-
         await loadBlockchain();
 
-
         if (!registered) {
+            walletAddress = null;
+            identity = null;
+
+            sessionStorage.removeItem("lr_wallet");
+
+            updateSessionUI();
 
             notify(
                 "This MetaMask account is not registered in the land-record system.",
                 "error"
             );
 
+            return;
+        }
+
+        // Check the active MetaMask chain before completing login.
+        // Block login if MetaMask is connected to the wrong network.
+        const networkMatches = await verifyMetaMaskNetwork();
+        if (!networkMatches) {
+            walletAddress = null;
+            identity = null;
+            authToken = null;
+
+            sessionStorage.removeItem("lr_wallet");
+
             updateSessionUI();
 
             return;
         }
 
+        // Persist the session only after successful signing.
+        sessionStorage.setItem(
+            "lr_wallet",
+            selectedWallet
+        );
 
         updateSessionUI();
 
-
         await initializeApplication();
-
 
         notify(
             `Connected as ${identity.name}.`,
             "success"
         );
 
-
     } catch (error) {
-
         console.error(
             "Wallet connection error:",
             error
         );
 
+        // Do not leave a half-completed login behind.
+        walletAddress = null;
+        identity = null;
+        authToken = null;
+
+        sessionStorage.removeItem("lr_wallet");
+
+        updateSessionUI();
+
         notify(
-            error.message,
+            error.message || "Wallet connection failed.",
             "error"
         );
     }
 }
-
 
 /* =========================================================
    IDENTITY
    ========================================================= */
 
 async function loadIdentity() {
-
     if (!walletAddress) {
-
         identity = null;
-
+        authToken = null;
         return false;
     }
 
-
     try {
-
-        let result;
-
-
-        try {
-
-            result =
-                await api(
-                    `/identity/wallet/${encodeURIComponent(walletAddress)}`
-                );
-
-        } catch {
-
-            result =
-                await api(
-                    `/identity/${encodeURIComponent(walletAddress)}`
-                );
-        }
-
-
-        identity =
-            extractData(result);
-
-
-        return !!identity;
-
-
+        const challengeResult = await api("/identity/challenge", {
+            method: "POST",
+            body: JSON.stringify({ walletAddress })
+        });
+        const challenge = extractData(challengeResult);
+        const signature = await requestWalletSignature(walletAddress, challenge.message);
+        const verifyResult = await api("/identity/verify", {
+            method: "POST",
+            body: JSON.stringify({ challengeId: challenge.challengeId, signature })
+        });
+        const session = extractData(verifyResult);
+        authToken = session.token;
+        identity = session.identity;
+        return !!(authToken && identity);
     } catch (error) {
-
-        console.warn(
-            "Identity lookup failed:",
-            error.message
-        );
-
+        console.warn("Wallet authentication failed:", error.message);
         identity = null;
-
+        authToken = null;
         return false;
     }
 }
-
 
 /* =========================================================
    BLOCKCHAIN STATUS
@@ -597,8 +686,13 @@ async function loadBlockchain() {
             );
 
 
-        blockchainStatus =
+        const statusData =
             extractData(result);
+
+        blockchainStatus =
+            statusData?.blockchain ||
+            statusData?.data?.blockchain ||
+            statusData;
 
 
         if ($("networkBadge")) {
@@ -626,6 +720,109 @@ async function loadBlockchain() {
             $("networkBadge").className =
                 "badge offline";
         }
+
+        return false;
+    }
+}
+
+// =========================================================
+// METAMASK NETWORK VERIFICATION
+// =========================================================
+
+
+async function verifyMetaMaskNetwork() {
+    if (!window.ethereum) {
+        notify(
+            "MetaMask is not installed.",
+            "warning"
+        );
+
+        return false;
+    }
+
+    try {
+        const walletChainHex =
+            await window.ethereum.request({
+                method: "eth_chainId"
+            });
+
+        const walletChainId =
+            BigInt(walletChainHex);
+
+        // Ganache chain ID is strictly 1337 (0x539).
+        const requiredChainId = 1337n;
+
+        const backendChainValue =
+            blockchainStatus?.chainId;
+
+        if (
+            backendChainValue === undefined ||
+            backendChainValue === null
+        ) {
+            throw new Error(
+                "Backend blockchain chain ID is unavailable."
+            );
+        }
+
+        const backendChainId =
+            BigInt(backendChainValue);
+
+        const networkMatches =
+            walletChainId === requiredChainId &&
+            backendChainId === requiredChainId;
+
+        const badge =
+            $("networkBadge");
+
+        if (!networkMatches) {
+            if (badge) {
+                badge.textContent =
+                    "Wrong MetaMask Network";
+
+                badge.className =
+                    "badge offline";
+            }
+
+            notify(
+                `Unsupported network. Both backend and MetaMask must use chain ID 1337. MetaMask: ${walletChainId.toString()}, backend: ${backendChainId.toString()}.`,
+                "warning"
+            );
+
+            return false;
+        }
+
+        if (badge) {
+            badge.textContent =
+                "Blockchain Online";
+
+            badge.className =
+                "badge online";
+        }
+
+        return true;
+
+    } catch (error) {
+        console.error(
+            "MetaMask chain verification error:",
+            error
+        );
+
+        const badge =
+            $("networkBadge");
+
+        if (badge) {
+            badge.textContent =
+                "Network Verification Failed";
+
+            badge.className =
+                "badge offline";
+        }
+
+        notify(
+            error.message ||
+            "Unable to verify the active MetaMask network.",
+            "warning"
+        );
 
         return false;
     }
@@ -690,6 +887,7 @@ function logoutApplication() {
     walletAddress = null;
 
     identity = null;
+    authToken = null;
 
     blockchainStatus = null;
 
@@ -800,6 +998,18 @@ function showPage(page) {
     }
 
 
+    const leasesNav = $("leasesNavButton");
+    if (leasesNav) {
+        leasesNav.classList.toggle(
+            "hidden",
+            !identity || identity.role !== "SUPERVISORY_AUTHORITY"
+        );
+    }
+    const zonesNav = $("zonesNavButton");
+    if (zonesNav) {
+        zonesNav.classList.toggle("hidden", !identity || identity.role !== "SUPERVISORY_AUTHORITY");
+    }
+
     document
         .querySelectorAll(".nav-btn")
         .forEach(
@@ -860,7 +1070,35 @@ function showPage(page) {
             }
 
             break;
+        case "users":
 
+            if (
+                !identity ||
+                identity.role !== "SUPERVISORY_AUTHORITY"
+            ) {
+                showPage("dashboard");
+                return;
+            }
+
+            loadUserManagement();
+            break;
+
+
+        case "zones":
+            if (!identity || identity.role !== "SUPERVISORY_AUTHORITY") {
+                showPage("dashboard");
+                return;
+            }
+            loadZoneManagement();
+            break;
+
+        case "leases":
+            if (!identity || identity.role !== "SUPERVISORY_AUTHORITY") {
+                showPage("dashboard");
+                return;
+            }
+            loadLeaseManagement();
+            break;
 
         case "audit":
 
@@ -1023,6 +1261,16 @@ async function loadDashboard() {
             extractArray(
                 requestResult
             );
+        let citizenLeasedLands = [];
+
+        if (identity.role === "CITIZEN") {
+            try {
+                const leaseResult = await api("/gis/my-leases");
+                citizenLeasedLands = extractArray(leaseResult);
+            } catch (leaseError) {
+                console.warn("Unable to load citizen lease records:", leaseError.message);
+            }
+        }
 
 
         /* -----------------------------------------
@@ -1034,12 +1282,15 @@ async function loadDashboard() {
             "CITIZEN"
         ) {
 
-            lands =
-                lands.filter(
-                    land =>
-                        land.currentOwnerId ===
-                        identity.userId
-                );
+            const ownedLands = lands.filter(
+                land => land.currentOwnerId === identity.userId
+            );
+            lands = [
+                ...ownedLands,
+                ...citizenLeasedLands.filter(
+                    leased => !ownedLands.some(owned => owned.landId === leased.landId)
+                )
+            ];
 
 
             requests =
@@ -1258,7 +1509,7 @@ function renderRoleDashboard(
                     `${lands.length} record(s)`,
 
                 description:
-                    "View land currently registered to your account.",
+                    "View land you own and parcels currently leased to you.",
 
                 action:
                     "showPage('lands')"
@@ -1575,13 +1826,22 @@ async function loadAllLands() {
             identity.role ===
             "CITIZEN"
         ) {
-
-            lands =
-                lands.filter(
-                    land =>
-                        land.currentOwnerId ===
-                        identity.userId
-                );
+            const ownedLands = lands.filter(
+                land => land.currentOwnerId === identity.userId
+            );
+            let leasedLands = [];
+            try {
+                const leaseResult = await api("/gis/my-leases");
+                leasedLands = extractArray(leaseResult);
+            } catch (leaseError) {
+                console.warn("Unable to load leased parcels:", leaseError.message);
+            }
+            lands = [
+                ...ownedLands,
+                ...leasedLands.filter(leased =>
+                    !ownedLands.some(owned => owned.landId === leased.landId)
+                )
+            ];
         }
 
 
@@ -1797,7 +2057,7 @@ function renderLands(lands) {
                         <span class="chip">
 
                             ${escapeHtml(
-                                land.status
+                                land.accessType === "LEASED" ? "LEASED" : land.status
                             )}
 
                         </span>
@@ -1854,8 +2114,22 @@ function renderLands(lands) {
                             "Ownership",
                             isPublic
                                 ? "Restricted"
-                                : land.ownershipStatus
+                                : land.accessType === "LEASED"
+                                    ? "Leased access — ownership unchanged"
+                                    : land.ownershipStatus
                         )}
+
+                        ${
+                            land.accessType === "LEASED"
+                                ? gridValue("Lease period", `${String(land.leaseStartDate || "").slice(0,10)} to ${String(land.leaseEndDate || "").slice(0,10)}`)
+                                : ""
+                        }
+
+                        ${
+                            land.accessType === "LEASED"
+                                ? gridValue("Lease status", land.leaseStatus || "ACTIVE")
+                                : ""
+                        }
 
 
                         ${gridValue(
@@ -1959,40 +2233,566 @@ function gridValue(
 
 
 /* =========================================================
-   REGISTER LAND
+   FIELD-LEVEL LAND REGISTRATION VALIDATION
    ========================================================= */
 
-function openRegister() {
+function setFieldError(fieldId, message) {
+    const field = $(fieldId);
+    if (!field) return;
 
-    if (
-        identity?.role !==
-        "LAND_ADMIN_OFFICER"
-    ) {
+    field.classList.toggle("field-invalid", !!message);
+    field.setAttribute("aria-invalid", message ? "true" : "false");
 
-        notify(
-            "Officer access required.",
-            "error"
-        );
+    let errorElement = document.getElementById(`${fieldId}Error`);
 
+    if (!errorElement) {
+        errorElement = document.createElement("small");
+        errorElement.id = `${fieldId}Error`;
+        errorElement.className = "field-error";
+        field.insertAdjacentElement("afterend", errorElement);
+    }
+
+    errorElement.textContent = message || "";
+    errorElement.classList.toggle("hidden", !message);
+}
+
+function validateLandRegistrationField(fieldId) {
+    const field = $(fieldId);
+    if (!field) return true;
+
+    const value = field.value.trim();
+    let error = "";
+
+    switch (fieldId) {
+        case "registerSurveyNumber":
+            if (!value) {
+                error = "Survey number is required.";
+            } else if (!/^[A-Za-z0-9./-]{1,50}$/.test(value)) {
+                error = "Enter a valid survey number. Use letters, numbers, /, . or -.";
+            }
+            break;
+
+        case "registerParcelArea": {
+            const area = Number(value);
+
+            if (!value) {
+                error = "Parcel area is required.";
+            } else if (!Number.isFinite(area) || area <= 0) {
+                error = "Parcel area must be a number greater than zero.";
+            }
+            break;
+        }
+
+        case "registerAreaUnit":
+            if (!value) {
+                error = "Select an area unit.";
+            }
+            break;
+
+        case "registerLocation":
+            if (!value) {
+                error = "Location is required.";
+            }
+            break;
+
+        case "registerLatitude":
+            if (value !== "") {
+                const latitude = Number(value);
+                if (!Number.isFinite(latitude) ||
+                    latitude < -90 || latitude > 90) {
+                    error = "Latitude must be between -90 and 90.";
+                }
+            }
+            break;
+
+        case "registerLongitude":
+            if (value !== "") {
+                const longitude = Number(value);
+                if (!Number.isFinite(longitude) ||
+                    longitude < -180 || longitude > 180) {
+                    error = "Longitude must be between -180 and 180.";
+                }
+            }
+            break;
+
+        case "registerLandType":
+            if (!value) {
+                error = "Select a land type.";
+            }
+            break;
+
+        case "registerLandUse":
+            if (!value) {
+                error = "Land use is required.";
+            }
+            break;
+
+        case "registerZone":
+            if (!value) {
+                error = "Zone is required.";
+            }
+            break;
+    }
+
+    setFieldError(fieldId, error);
+    return !error;
+}
+
+function validateLandRegistrationForm() {
+    const fields = [
+        "registerSurveyNumber",
+        "registerParcelArea",
+        "registerAreaUnit",
+        "registerLocation",
+        "registerLatitude",
+        "registerLongitude",
+        "registerLandType",
+        "registerLandUse",
+        "registerZone"
+    ];
+
+    return fields
+        .map(validateLandRegistrationField)
+        .every(Boolean);
+}
+
+function setupLandRegistrationValidation() {
+    const fields = [
+        "registerSurveyNumber",
+        "registerParcelArea",
+        "registerAreaUnit",
+        "registerLocation",
+        "registerLatitude",
+        "registerLongitude",
+        "registerLandType",
+        "registerLandUse",
+        "registerZone"
+    ];
+
+    fields.forEach(fieldId => {
+        const field = $(fieldId);
+        if (!field) return;
+
+        field.addEventListener("input", () => {
+            validateLandRegistrationField(fieldId);
+        });
+
+        field.addEventListener("change", () => {
+            validateLandRegistrationField(fieldId);
+        });
+
+        field.addEventListener("blur", () => {
+            validateLandRegistrationField(fieldId);
+        });
+    });
+}
+
+/* ============================================================
+   GIS PARCEL MAP — FRONTEND
+   ============================================================ */
+
+let parcelMap = null;
+let parcelDrawnItems = null;
+let parcelDrawControl = null;
+let parcelGeoJSON = null;
+
+const GIS_MAP_CENTER = [16.45, 80.65];
+const GIS_MAP_ZOOM = 9;
+
+const GIS_AREA_TO_SQM = {
+    SQ_M: 1,
+    SQ_FT: 0.09290304,
+    CENT: 40.468564224,
+    ACRE: 4046.8564224,
+    HECTARE: 10000
+};
+function convertAreaFromSqm(areaSqm, unit) {
+    return areaSqm / (GIS_AREA_TO_SQM[unit] || 1);
+}
+function formatGISArea(areaSqm, unit) {
+    const value = convertAreaFromSqm(areaSqm, unit);
+    const digits = unit === "SQ_FT" || unit === "SQ_M" ? 0 : 3;
+    return `${value.toLocaleString("en-IN", { maximumFractionDigits: digits })} ${unit}`;
+}
+
+let cachedGISZones = [];
+let zoneOverlayGroup = null;
+let zoneParcelOverlayGroup = null;
+let zoneReferenceGroups = [];
+let parcelZoneOverlayGroup = null;
+let parcelExistingOverlayGroup = null;
+let parcelReferenceGroups = [];
+let parcelOverlayData = { zones: [], parcels: [] };
+
+function addGISBaseLayer(map, statusId = "parcelMapStatus") {
+    // Esri's light-gray canvas tiles are public and do not require an API key.
+    // The separate reference/label layer is deliberately not added.
+    const light = L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        {
+            maxZoom: 16,
+            attribution: "Tiles © Esri — Sources: Esri, HERE, Garmin, USGS, NGA"
+        }
+    );
+    let fallbackUsed = false;
+    light.on("tileerror", () => {
+        if (fallbackUsed) return;
+        fallbackUsed = true;
+        map.removeLayer(light);
+        const status = document.getElementById(statusId);
+        if (status) status.textContent = "Label-free basemap unavailable. Reference road, water, district and parcel overlays remain available.";
+    });
+    light.addTo(map);
+    return light;
+}
+
+function parseMapGeometry(value) {
+    if (!value) return null;
+    try {
+        const parsed = typeof value === "string" ? JSON.parse(value) : value;
+        if (!parsed) return null;
+        return parsed.type === "Feature" ? parsed : { type: "Feature", properties: {}, geometry: parsed };
+    } catch (_) { return null; }
+}
+
+function fitMapToFeatures(map, features, fallbackCenter = GIS_MAP_CENTER) {
+    const valid = features.filter(Boolean);
+    if (!valid.length) {
+        map.setView(fallbackCenter, GIS_MAP_ZOOM);
+        return;
+    }
+    const layer = L.geoJSON({ type: "FeatureCollection", features: valid });
+    const bounds = layer.getBounds();
+    if (bounds.isValid()) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 15 });
+}
+
+async function loadGISZones(force = false) {
+    if (!force && cachedGISZones.length) return cachedGISZones;
+    const result = await api("/gis/zones");
+    cachedGISZones = extractArray(result);
+    return cachedGISZones;
+}
+
+async function fetchGISMapData(regionId) {
+    const query = regionId ? `?regionId=${encodeURIComponent(regionId)}` : "";
+    const result = await api(`/gis/map-data${query}`);
+    return result.data || { zones: [], parcels: [] };
+}
+
+function zonePalette(landType) {
+    const palette = {
+        RESIDENTIAL: { color: "#c56a16", fillColor: "#f6ad55" },
+        COMMERCIAL: { color: "#8b5cf6", fillColor: "#c4b5fd" },
+        INDUSTRIAL: { color: "#64748b", fillColor: "#cbd5e1" },
+        AGRICULTURAL: { color: "#3f7d20", fillColor: "#a3c977" },
+        PRIVATE: { color: "#a85566", fillColor: "#f0a6b5" }
+    };
+    return palette[String(landType || "").toUpperCase()] || { color: "#64748b", fillColor: "#cbd5e1" };
+}
+
+async function fetchGISReferenceData(regionId) {
+    const query = regionId ? `?regionId=${encodeURIComponent(regionId)}` : "";
+    const result = await api(`/gis/reference-data${query}`);
+    return result.data || {};
+}
+
+function addGISReferenceOverlays(map, reference, groups) {
+    const roads = L.featureGroup();
+    const water = L.featureGroup();
+    const districts = L.featureGroup();
+    const roadFeatures = reference.roadsAndWater?.features || [];
+    roadFeatures.forEach(feature => {
+        const tags = feature.properties || {};
+        const isWater = Boolean(tags.waterway || tags.natural === "water" || tags.water);
+        const style = isWater
+            ? { color: "#075985", weight: 2.4, opacity: 0.92, fillColor: "#075985", fillOpacity: 0.48 }
+            : { color: "#343a40", weight: /motorway|trunk|primary/.test(tags.highway || "") ? 2.4 : /secondary|tertiary/.test(tags.highway || "") ? 1.7 : 1.1, opacity: 0.82 };
+        L.geoJSON(feature, { style }).addTo(isWater ? water : roads);
+    });
+    (reference.districts?.features || []).forEach(feature => {
+        const regionId = feature.properties?.regionId;
+        const style = regionId === "REGION-01"
+            ? { color: "#d97706", weight: 2.6, fillColor: "#fdba74", fillOpacity: 0.08 }
+            : { color: "#0284c7", weight: 2.6, fillColor: "#7dd3fc", fillOpacity: 0.08 };
+        L.geoJSON(feature, { style }).bindTooltip(feature.properties?.districtName || "District").addTo(districts);
+    });
+    if (roadFeatures.length && map.attributionControl) map.attributionControl.addAttribution("© OpenStreetMap contributors (ODbL)");
+    roads.addTo(map);
+    water.addTo(map);
+    districts.addTo(map);
+    groups.push(roads, water, districts);
+    return { roadCount: roadFeatures.filter(f => f.properties?.highway).length, waterCount: roadFeatures.filter(f => f.properties?.waterway || f.properties?.natural === "water" || f.properties?.water).length, districtCount: reference.districts?.features?.length || 0, boundaryStatus: reference.status || "BOUNDARIES_NOT_IMPORTED" };
+}
+
+function drawSupervisorGISOverlays(regionId) {
+    if (!zoneMap) return Promise.resolve();
+    return Promise.all([fetchGISMapData(regionId), fetchGISReferenceData(regionId)]).then(([data, reference]) => {
+        if (zoneOverlayGroup) zoneMap.removeLayer(zoneOverlayGroup);
+        if (zoneParcelOverlayGroup) zoneMap.removeLayer(zoneParcelOverlayGroup);
+        zoneReferenceGroups.forEach(group => zoneMap.removeLayer(group));
+        zoneReferenceGroups = [];
+        zoneOverlayGroup = L.featureGroup();
+        zoneParcelOverlayGroup = L.featureGroup();
+        const referenceStats = addGISReferenceOverlays(zoneMap, reference, zoneReferenceGroups);
+
+        (data.zones || []).forEach(zone => {
+            if (!zone.geojson) return;
+            const palette = zonePalette(zone.allowedLandType);
+            L.geoJSON(zone.geojson, {
+                style: {
+                    color: zone.integrityStatus === "OUTSIDE_DISTRICT" || zone.integrityStatus === "INVALID_GEOMETRY" ? "#dc2626" : (zone.status === "ACTIVE" ? palette.color : "#9ca3af"),
+                    weight: 2.5, fillColor: palette.fillColor, fillOpacity: 0.12, dashArray: zone.integrityStatus && zone.integrityStatus !== "WITHIN_DISTRICT" ? "5 4" : null
+                }
+            }).bindTooltip(`${zone.zoneName} · ${regionLabel(zone.regionId)}${zone.integrityStatus && zone.integrityStatus !== "WITHIN_DISTRICT" ? ` · ${zone.integrityStatus}` : ""}`)
+              .addTo(zoneOverlayGroup);
+        });
+        (data.parcels || []).forEach(feature => {
+            L.geoJSON(feature, {
+                style: { color: "#2563eb", weight: 1.8, fillColor: "#60a5fa", fillOpacity: 0.20 }
+            }).bindTooltip(`${feature.properties?.landId || "Registered parcel"} · ${feature.properties?.surveyNumber || ""}`)
+              .addTo(zoneParcelOverlayGroup);
+        });
+        zoneOverlayGroup.addTo(zoneMap);
+        zoneParcelOverlayGroup.addTo(zoneMap);
+        const all = [
+            ...(reference.districts?.features || []),
+            ...(data.zones || []).map(z => parseMapGeometry(z.geojson)),
+            ...(data.parcels || [])
+        ];
+        fitMapToFeatures(zoneMap, all, regionId === "REGION-02" ? [16.7,80.5] : [16.2,81.0]);
+        if ($("zoneMapStatus")) $("zoneMapStatus").textContent =
+            `${(data.zones || []).length} zone(s), ${(data.parcels || []).length} parcel(s), ${referenceStats.roadCount} OSM road(s), ${referenceStats.waterCount} waterway(s). ${referenceStats.boundaryStatus === "BOUNDARIES_NOT_IMPORTED" ? "District boundary data not imported yet." : `${referenceStats.districtCount} district boundary feature(s) loaded.`}`;
+    }).catch(error => {
+        console.error("GIS overlay loading failed:", error);
+        if ($("zoneMapStatus")) $("zoneMapStatus").textContent = `GIS overlays unavailable: ${error.message}`;
+    });
+}
+
+async function drawParcelGISOverlays(regionId, selectedZoneId = null) {
+    if (!parcelMap) return;
+    try {
+        const [data, reference] = await Promise.all([fetchGISMapData(regionId), fetchGISReferenceData(regionId)]);
+        parcelOverlayData = data;
+        if (parcelZoneOverlayGroup) parcelMap.removeLayer(parcelZoneOverlayGroup);
+        if (parcelExistingOverlayGroup) parcelMap.removeLayer(parcelExistingOverlayGroup);
+        parcelReferenceGroups.forEach(group => parcelMap.removeLayer(group));
+        parcelReferenceGroups = [];
+        parcelZoneOverlayGroup = L.featureGroup();
+        parcelExistingOverlayGroup = L.featureGroup();
+        const referenceStats = addGISReferenceOverlays(parcelMap, reference, parcelReferenceGroups);
+
+        (data.zones || []).forEach(zone => {
+            if (!zone.geojson) return;
+            const palette = zonePalette(zone.allowedLandType);
+            const selected = selectedZoneId && zone.zoneId === selectedZoneId;
+            L.geoJSON(zone.geojson, {
+                style: { color: selected ? "#111827" : palette.color, weight: selected ? 4 : 2.1, fillColor: palette.fillColor, fillOpacity: selected ? 0.17 : 0.05, dashArray: selected ? null : "6 4" }
+            }).bindTooltip(`${zone.zoneName} · ${regionLabel(zone.regionId)}`).addTo(parcelZoneOverlayGroup);
+        });
+        (data.parcels || []).forEach(feature => {
+            L.geoJSON(feature, {
+                style: { color: "#2563eb", weight: 2, fillColor: "#60a5fa", fillOpacity: 0.22 }
+            }).bindTooltip(`${feature.properties?.landId || "Parcel"} · ${feature.properties?.surveyNumber || ""}`)
+              .addTo(parcelExistingOverlayGroup);
+        });
+        parcelZoneOverlayGroup.addTo(parcelMap);
+        parcelExistingOverlayGroup.addTo(parcelMap);
+        const selectedZone = (data.zones || []).find(z => z.zoneId === selectedZoneId);
+        const features = selectedZone
+            ? [...(reference.districts?.features || []), parseMapGeometry(selectedZone.geojson), ...(data.parcels || []).filter(f => f.properties?.zoneId === selectedZoneId)]
+            : [...(reference.districts?.features || []), ...(data.zones || []).map(z => parseMapGeometry(z.geojson)), ...(data.parcels || [])];
+        fitMapToFeatures(parcelMap, features, regionId === "REGION-02" ? [16.7,80.5] : [16.2,81.0]);
+        if ($("parcelMapStatus")) $("parcelMapStatus").textContent =
+            `${(data.zones || []).length} zone(s), ${(data.parcels || []).length} parcel(s), ${referenceStats.roadCount} OSM road(s), ${referenceStats.waterCount} waterway(s). ${referenceStats.boundaryStatus === "BOUNDARIES_NOT_IMPORTED" ? "District boundary data not imported yet." : "District boundaries loaded."}`;
+    } catch (error) {
+        console.error("Parcel GIS overlays failed:", error);
+        if ($("parcelMapStatus")) $("parcelMapStatus").textContent = `Map overlays unavailable: ${error.message}`;
+    }
+}
+
+function populateParcelZoneSelect(zones) {
+    const select = $("registerZoneId");
+    if (!select) return;
+    const current = select.value;
+    const allowed = zones.filter(z => z.status === "ACTIVE");
+    select.innerHTML = '<option value="">Select an available zone</option>' +
+        allowed.map(z => `<option value="${escapeHtml(z.zoneId)}" data-name="${escapeHtml(z.zoneName)}" data-region="${escapeHtml(z.regionId)}" data-land-type="${escapeHtml(z.allowedLandType)}">${escapeHtml(z.zoneName)} · ${escapeHtml(regionLabel(z.regionId))} · ${escapeHtml(z.allowedLandType)}</option>`).join("");
+    if (allowed.some(z => z.zoneId === current)) select.value = current;
+    select.onchange = () => {
+        const option = select.selectedOptions[0];
+        if (!option || !option.value) return;
+        $("registerZone").value = option.dataset.name || option.value;
+        $("registerRegion").value = regionLabel(option.dataset.region);
+        const type = option.dataset.landType;
+        if (type && $("registerLandType")) $("registerLandType").value = type;
+        const landUses = {
+            RESIDENTIAL: ["HOUSING", "APARTMENT", "RESIDENTIAL_PLOT"],
+            COMMERCIAL: ["RETAIL", "OFFICE", "COMMERCIAL_COMPLEX"],
+            INDUSTRIAL: ["WAREHOUSE", "LIGHT_MANUFACTURING", "INDUSTRIAL_PLOT"],
+            AGRICULTURAL: ["CROP_FARMING", "ORCHARD", "AGRI_PLOT"],
+            PRIVATE: ["PRIVATE_ESTATE", "RESTRICTED_HOLDING"]
+        };
+        const useSelect = $("registerLandUse");
+        if (useSelect) {
+            useSelect.innerHTML = '<option value="">Select permitted land use</option>' +
+                (landUses[type] || []).map(use => `<option value="${use}">${use.replaceAll("_", " ")}</option>`).join("");
+        }
+        const zone = cachedGISZones.find(z => z.zoneId === option.value);
+        if (zone && parcelMap) {
+            drawParcelGISOverlays(option.dataset.region, option.value);
+
+        }
+        updateParcelDerivedFields();
+    };
+}
+
+function initializeParcelMap() {
+    const mapElement = document.getElementById("parcelMap");
+    if (!mapElement || typeof L === "undefined") {
+        notify("GIS map library could not be loaded. Check the Leaflet CDN connection.", "error");
+        return;
+    }
+    if (parcelMap) {
+        setTimeout(() => parcelMap.invalidateSize(), 100);
         return;
     }
 
+    parcelMap = L.map("parcelMap", { preferCanvas: true }).setView(GIS_MAP_CENTER, GIS_MAP_ZOOM);
+    addGISBaseLayer(parcelMap, "parcelMapStatus");
 
-    $("registerRegion").value =
-        regionLabel(
-            identity.regionId
-        );
+    parcelDrawnItems = new L.FeatureGroup();
+    parcelMap.addLayer(parcelDrawnItems);
 
+    parcelDrawControl = new L.Control.Draw({
+        draw: {
+            polygon: {
+                allowIntersection: false,
+                showArea: true,
+                shapeOptions: { color: "#1769aa", weight: 3, fillOpacity: 0.18 }
+            },
+            rectangle: false, circle: false, circlemarker: false,
+            marker: false, polyline: false
+        },
+        edit: { featureGroup: parcelDrawnItems, remove: true }
+    });
+    parcelMap.addControl(parcelDrawControl);
 
-    show(
-        "registerLandPanel"
-    );
+    parcelMap.on(L.Draw.Event.CREATED, event => {
+        parcelDrawnItems.clearLayers();
+        parcelDrawnItems.addLayer(event.layer);
+        updateParcelGeometry();
+    });
+    parcelMap.on(L.Draw.Event.EDITED, updateParcelGeometry);
+    parcelMap.on(L.Draw.Event.DELETED, clearParcelGeometry);
+    $("clearParcelMap")?.addEventListener("click", clearParcelMap);
+
+    setTimeout(() => parcelMap.invalidateSize(), 150);
+}
+
+function updateParcelDerivedFields() {
+    if (!parcelGeoJSON || typeof turf === "undefined") return;
+    const center = turf.centroid(parcelGeoJSON);
+    const [lng, lat] = center.geometry.coordinates;
+    const zoneOption = $("registerZoneId")?.selectedOptions?.[0];
+    const regionId = zoneOption?.dataset?.region || identity?.regionId;
+    const zoneName = zoneOption?.dataset?.name || $("registerZone")?.value || "";
+    const district = regionId ? regionLabel(regionId) : "";
+    const area = turf.area(parcelGeoJSON);
+
+    const areaUnit = $("registerAreaUnit")?.value || "SQ_FT";
+    const displayArea = convertAreaFromSqm(area, areaUnit);
+    $("gisCalculatedArea").textContent = formatGISArea(area, areaUnit);
+    $("gisCentroidLat").textContent = lat.toFixed(7);
+    $("gisCentroidLng").textContent = lng.toFixed(7);
+    if ($("registerParcelArea")) $("registerParcelArea").value = String(Math.max(1, Math.round(displayArea)));
+    if ($("registerLatitude")) $("registerLatitude").value = lat.toFixed(7);
+    if ($("registerLongitude")) $("registerLongitude").value = lng.toFixed(7);
+    if ($("registerRegion")) $("registerRegion").value = district;
+    if ($("registerLocation") && zoneName && district) {
+        $("registerLocation").value = `${zoneName}, ${district}, Andhra Pradesh`;
+    }
+}
+
+function updateParcelGeometry() {
+    if (!parcelDrawnItems || parcelDrawnItems.getLayers().length === 0) {
+        clearParcelGeometry();
+        return;
+    }
+    const layer = parcelDrawnItems.getLayers()[0];
+    parcelGeoJSON = layer.toGeoJSON();
+    $("registerParcelGeoJSON").value = JSON.stringify(parcelGeoJSON);
+    if (typeof turf !== "undefined") {
+        const area = turf.area(parcelGeoJSON);
+        const unit = $("registerAreaUnit")?.value || "SQ_FT";
+        $("gisCalculatedArea").textContent = formatGISArea(area, unit);
+        updateParcelDerivedFields();
+    } else {
+        $("gisCalculatedArea").textContent = "Pending server calculation";
+    }
+    $("parcelMapStatus").textContent = "Parcel boundary drawn — spatial validation required before registration";
+}
+
+function clearParcelGeometry() {
+    parcelGeoJSON = null;
+    if ($("registerParcelGeoJSON")) $("registerParcelGeoJSON").value = "";
+    if ($("gisCalculatedArea")) $("gisCalculatedArea").textContent = "—";
+    if ($("gisCentroidLat")) $("gisCentroidLat").textContent = "—";
+    if ($("gisCentroidLng")) $("gisCentroidLng").textContent = "—";
+    if ($("registerParcelArea")) $("registerParcelArea").value = "";
+    if ($("registerLatitude")) $("registerLatitude").value = "";
+    if ($("registerLongitude")) $("registerLongitude").value = "";
+    if ($("parcelMapStatus")) $("parcelMapStatus").textContent = "No parcel boundary drawn";
+}
+
+function clearParcelMap() {
+    parcelDrawnItems?.clearLayers();
+    clearParcelGeometry();
+}
+
+/* =========================================================
+   REGISTER LAND
+   ========================================================= */
+
+async function openRegister() {
+    if (identity?.role !== "LAND_ADMIN_OFFICER") {
+        notify("Officer access required.", "error");
+        return;
+    }
+    $("registerRegion").value = regionLabel(identity.regionId);
+    show("registerLandPanel");
+    try {
+        const zones = await loadGISZones(true);
+        const regionalZones = zones.filter(z => z.regionId === identity.regionId && z.status === "ACTIVE");
+        populateParcelZoneSelect(regionalZones);
+        if (!regionalZones.length) {
+            notify("No active GIS zone exists in your region. Ask the supervisor to create a zone first.", "warning");
+        }
+    } catch (error) {
+        notify(`Unable to load GIS zones: ${error.message}`, "error");
+    }
+    initializeParcelMap();
+    await drawParcelGISOverlays(identity.regionId, null);
+    setTimeout(() => parcelMap?.invalidateSize(), 200);
 }
 
 
 async function registerLand(event) {
 
     event.preventDefault();
+    
+if (!$("registerZoneId")?.value || !$("registerParcelGeoJSON")?.value) {
+        notify("Select a supervisor-created zone and draw the parcel boundary before registration.", "error");
+        return;
+    }
+
+    if (!validateLandRegistrationForm()) {
+    notify(
+        "Please correct the highlighted fields before registering land.",
+        "error"
+    );
+    return;
+}
+
 
 
     try {
@@ -2050,6 +2850,12 @@ async function registerLand(event) {
                 $("registerZone")
                     .value
                     .trim(),
+
+            zoneId:
+                $("registerZoneId").value,
+
+            geojson:
+                $("registerParcelGeoJSON").value,
 
             /*
              * IMPORTANT:
@@ -2254,18 +3060,16 @@ async function allocateLand(event) {
         };
 
 
-        await api(
+                const result = await api(
             "/allocations",
             {
-                method:
-                    "POST",
+                method: "POST",
 
-                body:
-                    JSON.stringify(
-                        payload
-                    )
+                body: JSON.stringify(payload)
             }
         );
+
+        const data = extractData(result);
 
 
         hide(
@@ -2276,10 +3080,28 @@ async function allocateLand(event) {
         event.target.reset();
 
 
-        notify(
-            "Government land allocation completed.",
-            "success"
-        );
+                if (data?.document) {
+
+            notify(
+                "Land allocated successfully and final allocation document generated.",
+                "success"
+            );
+
+        } else if (data?.documentError) {
+
+            notify(
+                "Land allocation completed, but the final PDF failed. Do not allocate again. Document recovery is required.",
+                "warning"
+            );
+
+        } else {
+
+            notify(
+                "Land allocation completed, but document generation was not confirmed.",
+                "warning"
+            );
+
+        }
 
 
         await loadAllLands();
@@ -3705,21 +4527,15 @@ if (
         </button>
 
 
-        <button
+                <button
             class="btn danger"
             onclick="rejectRequest('${escapeHtml(
                 request.requestId
             )}')"
-            ${!isValidated ? "disabled" : ""}
-            title="${
-                !isValidated
-                    ? "Validation is required before rejection."
-                    : "Reject validated request."
-            }"
+            title="Reject this request and release the land for a new request."
         >
             Reject
         </button>
-
     `;
 }
 
@@ -3749,30 +4565,37 @@ if (
 
 
     /*
-     * -----------------------------------------
-     * COMPLETED DOCUMENT
-     * -----------------------------------------
-     */
+ * -----------------------------------------
+ * COMPLETED DOCUMENT
+ * -----------------------------------------
+ */
 
-    if (
-        request.status ===
-            "COMPLETED"
-    ) {
+if (request.status === "COMPLETED") {
 
+    actions += `
+        <button
+            class="btn secondary"
+            onclick="loadDocumentsForRequest('${escapeHtml(
+                request.requestId
+            )}')"
+        >
+            View Documents
+        </button>
+    `;
+
+    if (isOfficer) {
         actions += `
-
             <button
-                class="btn secondary"
-                onclick="loadDocumentsForRequest('${escapeHtml(
+                class="btn primary"
+                onclick="recoverFinalDocument('${escapeHtml(
                     request.requestId
                 )}')"
             >
-                View Documents
+                Recover Final Document
             </button>
-
         `;
     }
-
+}
 
     return `
 
@@ -4272,17 +5095,23 @@ async function approveRequest(
             );
 
 
-        if (
+                if (
             data?.document
         ) {
-
             notify(
                 "Request approved and final registered document generated.",
                 "success"
             );
 
-        } else {
+        } else if (
+            data?.documentStatus === "FAILED"
+        ) {
+            notify(
+                "Land request was completed, but final document generation failed. Use Recover Final Document on the completed request.",
+                "warning"
+            );
 
+        } else {
             notify(
                 "Request approved successfully.",
                 "success"
@@ -4308,7 +5137,80 @@ async function approveRequest(
     }
 }
 
+/* =========================================================
+   RECOVER FINAL DOCUMENT
+   ========================================================= */
 
+async function recoverFinalDocument(
+    requestId
+) {
+    if (
+        identity?.role !==
+        "LAND_ADMIN_OFFICER"
+    ) {
+        notify(
+            "Officer access required.",
+            "error"
+        );
+
+        return;
+    }
+
+    const confirmed =
+        window.confirm(
+            "Check this completed request and generate its final document if it is missing? The land approval will not be repeated."
+        );
+
+    if (!confirmed) {
+        return;
+    }
+
+    try {
+        const result =
+            await api(
+                "/requests/recover-final-document",
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        requestId,
+                        officerId: identity.userId
+                    })
+                }
+            );
+
+        const data =
+            extractData(result);
+
+        if (
+            data?.documentStatus ===
+            "ALREADY_EXISTS"
+        ) {
+            notify(
+                "A final document already exists. No duplicate was created.",
+                "success"
+            );
+        } else {
+            notify(
+                "Final document generated, stored and anchored successfully.",
+                "success"
+            );
+        }
+
+        await loadRequests();
+        await loadDocuments();
+
+    } catch (error) {
+        console.error(
+            "Final document recovery failed:",
+            error
+        );
+
+        notify(
+            error.message,
+            "error"
+        );
+    }
+}
 /* =========================================================
    REJECT REQUEST
    ========================================================= */
@@ -4481,29 +5383,22 @@ async function viewRequestDetails(
 async function loadDocuments() {
 
     const container =
-        $("documentContent");
+        $("documentResults");
 
 
     if (!identity) {
-
-        container.innerHTML = `
-
-            <div class="empty">
-
-                <h3>
-                    Connect MetaMask
-                </h3>
-
-                <p>
+      if (container) {
+          container.innerHTML = `
+              <div class="empty">
+                  <h3>Connect MetaMask</h3>
+                  <p>
                     Registered documents require
                     authenticated access.
-                </p>
-
-            </div>
-
-        `;
-
-        return;
+                  </p>
+              </div>
+          `;
+       }
+       return;
     }
 
 
@@ -4875,10 +5770,12 @@ async function loadDocuments() {
         );
 
 
-        showError(
-            "documentContent",
-            error.message
-        );
+        if (container) {
+           showError(
+              "documentResults",
+              error.message
+            );
+        }
 
     }
 
@@ -4888,49 +5785,32 @@ async function loadDocuments() {
    DOCUMENTS FOR REQUEST
    ========================================================= */
 
-async function loadDocumentsForRequest(
-    requestId
-) {
-
-    if (!identity) {
-        return;
-    }
-
+async function loadDocumentsForRequest(requestId) {
+    if (!identity) return;
 
     try {
+        const [documentResult, requestResult] = await Promise.all([
+            api(`/documents/request/${encodeURIComponent(requestId)}`),
+            api(`/requests/${encodeURIComponent(requestId)}`)
+        ]);
 
-        const result =
-            await api(
-                `/documents/request/${encodeURIComponent(
-                    requestId
-                )}`
-            );
+        const documents = extractArray(documentResult);
+        const request = extractData(requestResult);
 
+        const documentsWithStatus = documents.map(document => ({
+            ...document,
+            requestStatus: request?.status || ""
+        }));
 
-        const documents =
-            extractArray(result);
-
-
-        renderDocuments(
-            documents
-        );
-
-
-        showPage(
-            "documents"
-        );
-
+        renderDocuments(documentsWithStatus);
+        showPage("documents");
 
     } catch (error) {
+        console.error("Request document loading error:", error);
 
-        notify(
-            error.message,
-            "error"
-        );
+        notify(error.message, "error");
     }
 }
-
-
 /* =========================================================
    DOCUMENTS FOR LAND
    ========================================================= */
@@ -5207,10 +6087,19 @@ function documentStatus(
 function renderDocuments(
     documents
 ) {
+    const container = $("documentResults");
 
-    if (!documents.length) {
+    if (!container) {
+        console.warn(
+            "Document results container was not found."
+        );
 
-        $("documentResults").innerHTML = `
+        return;
+    }
+
+    if (!Array.isArray(documents) || !documents.length) {
+
+        container.innerHTML = `
 
             <div class="empty">
 
@@ -5231,7 +6120,7 @@ function renderDocuments(
     }
 
 
-    $("documentResults").innerHTML =
+    container.innerHTML =
 
         documents
             .map(
@@ -5379,31 +6268,23 @@ function renderDocumentCard(
 
 
             ${
-                preliminary
-
+                !preliminary && document.ipfsCid
                     ? `
+                        <button
+                           class="btn secondary"
+                           onclick="verifyDocumentIntegrity('${escapeHtml(
+                              document.documentId
+                           )}', this)"
+                        >
+                           Verify Integrity
+                        </button>
 
-                        <div class="callout">
-
-                            This is a preliminary system-generated
-                            transaction record. It is not the final
-                            registered land record.
-
-                        </div>
-
-                    `
-
-                    : `
-
-                        <div class="callout success">
-
-                            This document represents the final
-                            registered system record for the
-                            completed operation.
-
-                        </div>
-
-                    `
+                        <span
+                            class="integrity-result"
+                            aria-live="polite"
+                        ></span>
+                      `
+                    : ""
             }
 
 
@@ -5455,7 +6336,72 @@ function renderDocumentCard(
     `;
 }
 
+// =========================================================
+// DOCUMENT INTEGRITY VERIFICATION
+// =========================================================
 
+async function verifyDocumentIntegrity(
+    documentId,
+    button
+) {
+    if (!documentId || !button) {
+        return;
+    }
+
+    const card =
+        button.closest(".document-card");
+
+    const resultElement =
+        card?.querySelector(".integrity-result");
+
+    if (!resultElement) {
+        return;
+    }
+
+    const originalText =
+        button.textContent;
+
+    button.disabled = true;
+    button.textContent = "Verifying...";
+
+    resultElement.textContent = "";
+    resultElement.className = "integrity-result";
+
+    try {
+        const result =
+            await api(
+                `/documents/${encodeURIComponent(documentId)}/verify`
+            );
+
+        if (result.verified === true) {
+            resultElement.textContent =
+                "✓ Verified — IPFS and blockchain records match.";
+
+            resultElement.classList.add("success");
+
+        } else {
+            resultElement.textContent =
+                `✗ Failed — ${result.message || "Integrity verification failed."}`;
+
+            resultElement.classList.add("error");
+        }
+
+    } catch (error) {
+        console.error(
+            "Document verification request failed:",
+            error
+        );
+
+        resultElement.textContent =
+            `✗ Failed — ${error.message || "Unable to verify document."}`;
+
+        resultElement.classList.add("error");
+
+    } finally {
+        button.disabled = false;
+        button.textContent = originalText;
+    }
+}
 /* =========================================================
    OPEN GENERATED PDF
    ========================================================= */
@@ -5493,26 +6439,21 @@ function openDocument(
    IPFS DOCUMENT
    ========================================================= */
 
-function openIpfsDocument(
-    cid
-) {
 
+function openIpfsDocument(cid) {
     if (!cid) {
-
         notify(
             "IPFS CID is unavailable.",
             "error"
         );
-
         return;
     }
 
+    const host =
+        window.location.hostname || "localhost";
 
     const gateway =
-        `http://127.0.0.1:8080/ipfs/${encodeURIComponent(
-            cid
-        )}`;
-
+        `http://${host}:8080/ipfs/${encodeURIComponent(cid)}`;
 
     window.open(
         gateway,
@@ -6062,32 +7003,115 @@ async function loadAudit() {
             "LAND_ADMIN_OFFICER"
         ) {
 
-            events =
-                events.filter(
-                    event => {
+            
+            // Identify all lands belonging to this officer's region.
+            const officerRegionId =
+                String(identity.regionId || "");
 
-                        if (
-                            event.regionId ===
-                            identity.regionId
-                        ) {
-                            return true;
-                        }
-
-
-                        if (
-                            event.userId ===
-                            identity.userId ||
-
-                            event.performedBy ===
-                            identity.userId
-                        ) {
-                            return true;
-                        }
-
-
-                        return false;
-                    }
+            const officerRegionLandIds =
+                new Set(
+                    lands
+                        .filter(land =>
+                            String(land.regionId || "") ===
+                            officerRegionId
+                        )
+                        .map(land => String(land.landId))
                 );
+
+            // Identify requests associated with those regional lands.
+            const officerRegionRequestIds =
+                new Set(
+                    requests
+                        .filter(request => {
+                            if (
+                                String(request.regionId || "") ===
+                                officerRegionId
+                            ) {
+                                return true;
+                            }
+
+                            return officerRegionLandIds.has(
+                                String(request.landId || "")
+                            );
+                        })
+                        .map(request => String(request.requestId))
+                );
+
+            events = events.filter(event => {
+                let details = event?.details || {};
+
+                // Parse JSON-string details safely.
+                if (typeof details === "string") {
+                    try {
+                        details = JSON.parse(details);
+                    } catch {
+                        details = {};
+                    }
+                }
+
+                if (
+                    !details ||
+                    typeof details !== "object" ||
+                    Array.isArray(details)
+                ) {
+                    details = {};
+                }
+
+                // Check direct region references.
+                const eventRegionId =
+                    event.regionId ||
+                    details.regionId ||
+                    details.region_id ||
+                    null;
+
+                if (
+                    eventRegionId &&
+                    String(eventRegionId) === officerRegionId
+                ) {
+                    return true;
+                }
+
+                // Check direct and nested land references.
+                const eventLandId =
+                    details.landId ||
+                    details.land_id ||
+                    event.landId ||
+                    (
+                        String(event.entityType || "").toUpperCase() === "LAND"
+                            ? event.entityId
+                            : null
+                    );
+
+                if (
+                    eventLandId &&
+                    officerRegionLandIds.has(String(eventLandId))
+                ) {
+                    return true;
+                }
+
+                // Check request references against regional requests.
+                const eventRequestId =
+                    details.requestId ||
+                    details.request_id ||
+                    event.requestId ||
+                    (
+                        String(event.entityType || "").toUpperCase() === "LAND_REQUEST"
+                            ? event.entityId
+                            : null
+                    );
+
+                if (
+                    eventRequestId &&
+                    officerRegionRequestIds.has(String(eventRequestId))
+                ) {
+                    return true;
+                }
+
+                // Do not expose an out-of-region event just because
+                // this officer happened to perform the action.
+                return false;
+            });
+
 
 
             /*
@@ -6280,7 +7304,7 @@ const transferredIds =
 
 
                     /*
-                     * Current V2 ownership-transfer
+                     * Current ownership-transfer
                      * approval workflow.
                      */
 
@@ -7219,12 +8243,66 @@ case "request-approved":
    AUDIT EVENT
    ========================================================= */
 
-function renderAuditEvent(
-    event
-) {
+
+function renderAuditEvent(event) {
+
+    let details = event.details || {};
+
+    if (typeof details === "string") {
+        try {
+            details = JSON.parse(details);
+        } catch {
+            details = {
+                reason: details
+            };
+        }
+    }
+
+    if (
+        !details ||
+        typeof details !== "object" ||
+        Array.isArray(details)
+    ) {
+        details = {};
+    }
+
+    const performedBy =
+        event.performedBy ||
+        event.userId ||
+        null;
+
+    const landId =
+        details.landId ||
+        event.landId ||
+        null;
+
+    const requestId =
+        details.requestId ||
+        event.requestId ||
+        null;
+
+    const reason =
+        details.reason ||
+        event.description ||
+        event.message ||
+        null;
+
+    const entitySummary = [
+        event.entityType,
+        event.entityId
+    ]
+        .filter(Boolean)
+        .join(" · ");
+
+    const summary =
+        reason ||
+        (
+            entitySummary
+                ? `${event.action || "Activity"} — ${entitySummary}`
+                : event.action || "Administrative system activity."
+        );
 
     return `
-
         <article class="record audit-card">
 
             <div class="record-head">
@@ -7232,108 +8310,108 @@ function renderAuditEvent(
                 <div>
 
                     <span class="eyebrow">
-
                         ${escapeHtml(
                             event.eventId ||
                             event.id ||
                             "AUDIT"
                         )}
-
                     </span>
 
-
                     <h3>
-
                         ${escapeHtml(
                             event.action ||
                             event.eventType ||
                             "System Activity"
                         )}
-
                     </h3>
 
-
                     <p class="record-sub">
-
-                        ${escapeHtml(
-                            event.description ||
-                            event.message ||
-                            "Administrative system activity."
-                        )}
-
+                        ${escapeHtml(summary)}
                     </p>
 
                 </div>
 
-
                 <span class="chip">
-
                     ${escapeHtml(
-                        formatDate(
-                            event.createdAt
-                        )
+                        formatDate(event.createdAt)
                     )}
-
                 </span>
 
             </div>
 
-
             <div class="grid">
 
                 ${
-                    event.userId
+                    performedBy
                         ? gridValue(
-                            "User",
-                            event.userId
+                            "Performed By",
+                            performedBy
                         )
                         : ""
                 }
 
+                ${
+                    event.entityType
+                        ? gridValue(
+                            "Entity Type",
+                            event.entityType
+                        )
+                        : ""
+                }
+
+                ${
+                    event.entityId
+                        ? gridValue(
+                            "Entity ID",
+                            event.entityId
+                        )
+                        : ""
+                }
+
+                ${
+                    landId
+                        ? gridValue(
+                            "Land",
+                            landId
+                        )
+                        : ""
+                }
+
+                ${
+                    requestId
+                        ? gridValue(
+                            "Request",
+                            requestId
+                        )
+                        : ""
+                }
+
+                ${
+                    details.reason
+                        ? gridValue(
+                            "Reason",
+                            details.reason
+                        )
+                        : ""
+                }
 
                 ${
                     event.role
                         ? gridValue(
                             "Role",
-                            roleLabel(
-                                event.role
-                            )
+                            roleLabel(event.role)
                         )
                         : ""
                 }
-
 
                 ${
                     event.regionId
                         ? gridValue(
                             "Region",
-                            regionLabel(
-                                event.regionId
-                            )
+                            regionLabel(event.regionId)
                         )
                         : ""
                 }
-
-
-                ${
-                    event.landId
-                        ? gridValue(
-                            "Land",
-                            event.landId
-                        )
-                        : ""
-                }
-
-
-                ${
-                    event.requestId
-                        ? gridValue(
-                            "Request",
-                            event.requestId
-                        )
-                        : ""
-                }
-
 
                 ${
                     event.ipAddress
@@ -7347,7 +8425,6 @@ function renderAuditEvent(
             </div>
 
         </article>
-
     `;
 }
 
@@ -7519,200 +8596,237 @@ function setupSearchEvents() {
    WALLET EVENTS
    ========================================================= */
 
-function setupWalletEvents() {
 
+
+function setupWalletEvents() {
     if (!window.ethereum) {
         return;
     }
 
-
+    // MetaMask account switching.
     window.ethereum.on(
         "accountsChanged",
         async accounts => {
-
-            /*
-             * MetaMask disconnected.
-             */
-
-            if (
-                !accounts ||
-                !accounts.length
-            ) {
-
+            if (!accounts || !accounts.length) {
                 logoutApplication();
-
                 return;
             }
 
-
-            walletAddress =
-                accounts[0]
-                    .toLowerCase();
-
-
-            sessionStorage.setItem(
-                "lr_wallet",
-                walletAddress
-            );
-
+            const selectedWallet =
+                accounts[0].toLowerCase();
 
             try {
+                walletAddress = selectedWallet;
 
                 const registered =
                     await loadIdentity();
 
-
-                await loadBlockchain();
-
-
-                updateSessionUI();
-
-
-                if (
-                    registered
-                ) {
-
-                    await initializeApplication();
-
-                } else {
+                if (!registered) {
+                    logoutApplication();
 
                     notify(
                         "The selected MetaMask account is not registered in this system.",
                         "error"
                     );
+
+                    return;
                 }
 
+                const blockchainAvailable =
+                    await loadBlockchain();
+
+                if (!blockchainAvailable) {
+                    logoutApplication();
+
+                    notify(
+                        "Blockchain connection is unavailable.",
+                        "error"
+                    );
+
+                    return;
+                }
+
+                const networkMatches =
+                    await verifyMetaMaskNetwork();
+
+                if (!networkMatches) {
+                    logoutApplication();
+
+                    notify(
+                        "Login cancelled because MetaMask is connected to an unsupported network.",
+                        "warning"
+                    );
+
+                    return;
+                }
+
+                // Save only after successful signature.
+                sessionStorage.setItem(
+                    "lr_wallet",
+                    selectedWallet
+                );
+
+                updateSessionUI();
+
+                await initializeApplication();
+
+                notify(
+                    `Switched to ${identity.name}.`,
+                    "success"
+                );
 
             } catch (error) {
-
                 console.error(
                     "Account change error:",
                     error
                 );
 
+                logoutApplication();
+
                 notify(
-                    "Unable to load the selected MetaMask account.",
+                    error.message ||
+                    "Account switching failed. You have been returned to Public mode.",
                     "error"
                 );
             }
         }
     );
 
-
+    // MetaMask network switching.
     window.ethereum.on(
         "chainChanged",
         async () => {
+            const hadAuthenticatedSession =
+                !!identity ||
+                !!sessionStorage.getItem("lr_wallet");
 
-            await loadBlockchain();
+            const blockchainAvailable =
+                await loadBlockchain();
 
+            const networkMatches =
+                blockchainAvailable &&
+                await verifyMetaMaskNetwork();
+
+            if (!networkMatches) {
+                if (hadAuthenticatedSession) {
+                    logoutApplication();
+                }
+
+                notify(
+                    "Unsupported MetaMask network. Switch back to Ganache (chain ID 1337) to continue.",
+                    "warning"
+                );
+
+                return;
+            }
 
             notify(
-                "Blockchain network changed.",
-                "info"
+                "MetaMask is connected to the expected Ganache network.",
+                "success"
             );
         }
     );
 }
 
-
 /* =========================================================
    RESTORE SESSION
    ========================================================= */
 
+
 async function restoreSession() {
-
     const savedWallet =
-        sessionStorage.getItem(
-            "lr_wallet"
-        );
-
-
-    /*
-     * No previous login.
-     * Start in public mode.
-     */
+        sessionStorage.getItem("lr_wallet");
 
     if (!savedWallet) {
-
         updateSessionUI();
-
         renderPublicDashboard();
-
+        showPage("dashboard");
         return;
     }
 
-
-    walletAddress =
-        savedWallet.toLowerCase();
-
-
     try {
+        if (!window.ethereum) {
+            throw new Error(
+                "MetaMask is unavailable. Please reconnect your wallet."
+            );
+        }
 
+        // Confirm that MetaMask still exposes the saved account.
+        const accounts =
+            await window.ethereum.request({
+                method: "eth_accounts"
+            });
+
+        const savedWalletAddress =
+            savedWallet.toLowerCase();
+
+        const accountStillAvailable =
+            Array.isArray(accounts) &&
+            accounts.some(
+                account =>
+                    account.toLowerCase() ===
+                    savedWalletAddress
+            );
+
+        if (!accountStillAvailable) {
+            throw new Error(
+                "The saved wallet is no longer selected in MetaMask."
+            );
+        }
+
+        walletAddress =
+            savedWalletAddress;
+
+        // Confirm the wallet still has a registered identity.
         const registered =
             await loadIdentity();
 
-
-        await loadBlockchain();
-
-
-        updateSessionUI();
-
-
-        if (
-            registered
-        ) {
-
-            await initializeApplication();
-
-        } else {
-
-            sessionStorage.removeItem(
-                "lr_wallet"
+        if (!registered) {
+            throw new Error(
+                "The saved wallet is no longer registered."
             );
-
-
-            walletAddress =
-                null;
-
-
-            identity =
-                null;
-
-
-            updateSessionUI();
-
-
-            renderPublicDashboard();
         }
 
+        // Check backend availability and current MetaMask chain.
+        const blockchainAvailable =
+            await loadBlockchain();
+
+        if (!blockchainAvailable) {
+            throw new Error(
+                "Unable to connect to the blockchain."
+            );
+        }
+
+        const networkMatches =
+            await verifyMetaMaskNetwork();
+
+        if (!networkMatches) {
+            throw new Error(
+                "Saved session rejected because MetaMask is on an unsupported network."
+            );
+        }
+
+        // Restore the session only after all checks pass.
+        updateSessionUI();
+
+        await initializeApplication();
 
     } catch (error) {
-
         console.warn(
-            "Session restoration failed:",
+            "Session restoration rejected:",
             error.message
         );
 
+        logoutApplication();
 
-        walletAddress =
-            null;
-
-
-        identity =
-            null;
-
-
-        sessionStorage.removeItem(
-            "lr_wallet"
+        notify(
+            error.message ||
+            "Session could not be restored. Please reconnect your wallet.",
+            "warning"
         );
-
-
-        updateSessionUI();
-
-
-        renderPublicDashboard();
     }
 }
+
 
 
 /* =========================================================
@@ -7796,6 +8910,9 @@ function setupBindings() {
      */
 
     setupWalletEvents();
+    
+    setupLandRegistrationValidation();
+
 }
 
 
@@ -8414,6 +9531,7 @@ async function refreshApplication() {
 function enterPublicMode() {
 
     identity = null;
+    authToken = null;
 
     walletAddress = null;
 
@@ -8604,3 +9722,630 @@ window.logoutApplication =
 
 window.connectWallet =
     connectWallet;
+window.loadZoneManagement = loadZoneManagement;
+
+// =========================================================
+// SUPERVISOR USER MANAGEMENT
+// =========================================================
+
+
+/* =========================================================
+   GIS ZONE MANAGEMENT — SUPERVISOR
+   ========================================================= */
+let zoneMap = null;
+let zoneDrawnItems = null;
+let zoneGeoJSON = null;
+
+function initializeZoneMap() {
+    const el = $("zoneMap");
+    if (!el || typeof L === "undefined") {
+        notify("Leaflet map library is unavailable.", "error");
+        return;
+    }
+    if (zoneMap) {
+        setTimeout(() => zoneMap.invalidateSize(), 120);
+        return;
+    }
+    zoneMap = L.map("zoneMap", { preferCanvas: true }).setView(GIS_MAP_CENTER, GIS_MAP_ZOOM);
+    addGISBaseLayer(zoneMap, "zoneMapStatus");
+    zoneDrawnItems = new L.FeatureGroup();
+    zoneMap.addLayer(zoneDrawnItems);
+    zoneMap.addControl(new L.Control.Draw({
+        draw: {
+            polygon: { allowIntersection: false, showArea: true, shapeOptions: { color: "#0f766e", weight: 3, fillOpacity: 0.12 } },
+            rectangle: false, circle: false, circlemarker: false, marker: false, polyline: false
+        },
+        edit: { featureGroup: zoneDrawnItems, remove: true }
+    }));
+    zoneMap.on(L.Draw.Event.CREATED, event => {
+        zoneDrawnItems.clearLayers();
+        zoneDrawnItems.addLayer(event.layer);
+        updateZoneGeometry();
+    });
+    zoneMap.on(L.Draw.Event.EDITED, updateZoneGeometry);
+    zoneMap.on(L.Draw.Event.DELETED, clearZoneGeometry);
+    $("clearZoneMap")?.addEventListener("click", clearZoneMap);
+    $("zoneRegionId")?.addEventListener("change", () => {
+        drawSupervisorGISOverlays($("zoneRegionId").value);
+    });
+    setTimeout(() => zoneMap.invalidateSize(), 150);
+}
+
+function updateZoneGeometry() {
+    if (!zoneDrawnItems || !zoneDrawnItems.getLayers().length) return clearZoneGeometry();
+    zoneGeoJSON = zoneDrawnItems.getLayers()[0].toGeoJSON();
+    $("zoneGeoJSON").value = JSON.stringify(zoneGeoJSON);
+    if (typeof turf !== "undefined") {
+        const area = turf.area(zoneGeoJSON);
+        const [lng, lat] = turf.centroid(zoneGeoJSON).geometry.coordinates;
+        const unit = $("zoneAreaUnit")?.value || "SQ_FT";
+        $("zoneCalculatedArea").textContent = formatGISArea(area, unit);
+        $("zoneCenterLat").textContent = lat.toFixed(7);
+        $("zoneCenterLng").textContent = lng.toFixed(7);
+    }
+    $("zoneMapStatus").textContent = "Zone boundary drawn — ready to create";
+}
+
+function clearZoneGeometry() {
+    zoneGeoJSON = null;
+    if ($("zoneGeoJSON")) $("zoneGeoJSON").value = "";
+    if ($("zoneCalculatedArea")) $("zoneCalculatedArea").textContent = "—";
+    if ($("zoneCenterLat")) $("zoneCenterLat").textContent = "—";
+    if ($("zoneCenterLng")) $("zoneCenterLng").textContent = "—";
+    if ($("zoneMapStatus")) $("zoneMapStatus").textContent = "Draw a polygon to define the zone";
+}
+
+function clearZoneMap() {
+    zoneDrawnItems?.clearLayers();
+    clearZoneGeometry();
+}
+
+async function loadZoneManagement() {
+    const container = $("zoneTableContainer");
+    if (!container) return;
+    container.innerHTML = '<div class="empty"><h3>Loading zones...</h3></div>';
+    try {
+        const [regionResult, zoneResult] = await Promise.all([
+            api("/users/regions"),
+            api("/gis/zones")
+        ]);
+        const regions = extractArray(regionResult);
+        const zones = extractArray(zoneResult);
+        cachedGISZones = zones;
+        const regionSelect = $("zoneRegionId");
+        if (regionSelect) {
+            const choices = regions.length ? regions : [
+                { regionId: "REGION-01", name: "Krishna" },
+                { regionId: "REGION-02", name: "NTR" }
+            ];
+            regionSelect.innerHTML = '<option value="">Select district</option>' +
+                choices.map(r => `<option value="${escapeHtml(r.regionId || r.id)}">${escapeHtml(r.name || r.regionName || r.regionId || r.id)}</option>`).join("");
+            if (identity?.regionId) {
+                regionSelect.value = identity.regionId;
+                regionSelect.disabled = true;
+            } else {
+                regionSelect.disabled = false;
+                if (!regionSelect.value && choices.length) {
+                    regionSelect.value = choices[0].regionId || choices[0].id;
+                }
+            }
+        }
+        if (!zones.length) {
+            container.innerHTML = '<div class="empty"><h3>No zones created</h3><p>Create the first region zone using the form above.</p></div>';
+        } else {
+            container.innerHTML = `<div class="supervisor-user-table-wrap"><table class="supervisor-user-table">
+                <thead><tr><th>Zone</th><th>District</th><th>Land type</th><th>Lease policy</th><th>Status</th><th>Geometry</th></tr></thead>
+                <tbody>${zones.map(z => `<tr>
+                    <td><strong>${escapeHtml(z.zoneName)}</strong><br><small>${escapeHtml(z.zoneId)}</small></td>
+                    <td>${escapeHtml(regionLabel(z.regionId))}</td>
+                    <td>${escapeHtml(z.allowedLandType)}</td>
+                    <td><span class="status-pill">${escapeHtml(z.leasePolicy)}</span></td>
+                    <td>${escapeHtml(z.status)}</td>
+                    <td>v${escapeHtml(z.geometryVersion || 1)} · ${escapeHtml(String(z.geometryHash || "").slice(0,12))}…</td>
+                </tr>`).join("")}</tbody></table></div>`;
+        }
+        initializeZoneMap();
+        if (zoneMap) await drawSupervisorGISOverlays(regionSelect?.value || null);
+    } catch (error) {
+        container.innerHTML = `<div class="empty"><h3>Unable to load zones</h3><p>${escapeHtml(error.message)}</p></div>`;
+    }
+}
+
+async function submitZoneCreation(event) {
+    event.preventDefault();
+    const geojson = $("zoneGeoJSON").value;
+    if (!geojson) {
+        notify("Draw the zone boundary on the map first.", "error");
+        return;
+    }
+    const payload = {
+        regionId: $("zoneRegionId").value,
+        zoneName: $("zoneName").value.trim(),
+        allowedLandType: $("zoneAllowedLandType").value,
+        leasePolicy: $("zoneLeasePolicy").value,
+        geojson
+    };
+    if (!payload.regionId || !payload.zoneName) {
+        notify("Select a district and enter a zone name.", "error");
+        return;
+    }
+    const button = $("createZoneButton");
+    button.disabled = true;
+    try {
+        const result = await api("/gis/zones", { method: "POST", body: JSON.stringify(payload) });
+        const zone = extractData(result);
+        notify(`Zone ${zone?.zoneName || payload.zoneName} created successfully.`, "success");
+        $("zoneCreateForm").reset();
+        clearZoneMap();
+        cachedGISZones = [];
+        await loadZoneManagement();
+    } catch (error) {
+        notify(error.message, "error");
+    } finally {
+        button.disabled = false;
+    }
+}
+
+// =========================================================
+// LEASE MANAGEMENT — SUPERVISORY AUTHORITY
+// =========================================================
+
+
+async function loadLeaseFormOptions() {
+    const [landResult, citizenResult, zoneResult] = await Promise.all([
+        api("/lands"),
+        api("/users/citizens"),
+        api("/gis/zones")
+    ]);
+    const lands = extractArray(landResult);
+    const citizens = extractArray(citizenResult);
+    const zones = extractArray(zoneResult).filter(z => z.status === "ACTIVE" && z.leasePolicy === "ALLOWED");
+    const fill = (id, first, rows, valueFn, labelFn) => {
+        const select = $(id);
+        if (!select) return;
+        const previous = select.value;
+        select.innerHTML = `<option value="">${first}</option>` + rows.map(row =>
+            `<option value="${escapeHtml(valueFn(row))}">${escapeHtml(labelFn(row))}</option>`
+        ).join("");
+        if (rows.some(row => valueFn(row) === previous)) select.value = previous;
+    };
+    fill("leaseLandId", "Select registered land", lands.filter(l => l.zoneId && ["AVAILABLE","ALLOCATED"].includes(String(l.status || "").toUpperCase())), l => l.landId, l => `${l.landId} · ${l.surveyNumber || ""}`);
+    fill("leaseZoneId", "Select active lease-enabled zone", zones, z => z.zoneId, z => `${z.zoneName} · ${regionLabel(z.regionId)}`);
+    fill("leaseLesseeId", "Select active citizen", citizens, c => c.userId, c => `${c.userId} · ${c.name || "Citizen"}`);
+}
+
+async function loadLeaseManagement() {
+    const container = $("leaseTableContainer");
+    if (!container) return;
+    container.innerHTML = '<div class="empty"><h3>Loading leases</h3><p>Please wait.</p></div>';
+    try {
+        await loadLeaseFormOptions();
+        const result = await api("/gis/leases");
+        const leases = extractArray(result);
+        if (!leases.length) {
+            container.innerHTML = '<div class="empty"><h3>No leases yet</h3><p>Approved leases will appear here.</p></div>';
+            return;
+        }
+        container.innerHTML = `<div class="supervisor-user-table-wrap"><table class="supervisor-user-table">
+          <thead><tr><th>Lease</th><th>Land</th><th>Lessee</th><th>Period</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>${leases.map(lease => `<tr>
+            <td>${escapeHtml(lease.leaseId)}</td>
+            <td>${escapeHtml(lease.landId)}<br><small>${escapeHtml(lease.zoneName || lease.zoneId || "")}</small></td>
+            <td>${escapeHtml(lease.lesseeId)}</td>
+            <td>${escapeHtml(String(lease.startDate || "").slice(0,10))}<br>to ${escapeHtml(String(lease.endDate || "").slice(0,10))}</td>
+            <td>${escapeHtml(lease.status)}</td>
+            <td class="lease-actions">
+              ${lease.status === "ACTIVE" ? `<button class="btn small secondary" onclick="renewLeaseRecord('${escapeHtml(lease.leaseId)}','${escapeHtml(String(lease.expiresAt || lease.endDate || ""))}')">Renew</button> <button class="btn small danger" onclick="terminateLeaseRecord('${escapeHtml(lease.leaseId)}')">Terminate</button>` : ""}
+              ${lease.status === "EXPIRED_PENDING_FINALIZATION" ? `<button class="btn small secondary" onclick="finalizeLeaseRecord('${escapeHtml(lease.leaseId)}')">Finalize expiry</button>` : ""}
+            </td>
+          </tr>`).join("")}</tbody></table></div>`;
+    } catch (error) {
+        container.innerHTML = `<div class="empty"><h3>Unable to load leases</h3><p>${escapeHtml(error.message)}</p></div>`;
+    }
+}
+
+async function submitLeaseCreation(event) {
+    event.preventDefault();
+    const payload = {
+        landId: $("leaseLandId").value.trim(),
+        zoneId: $("leaseZoneId").value.trim(),
+        lesseeId: $("leaseLesseeId").value.trim(),
+        startDate: $("leaseStartDate").value,
+        endDate: $("leaseEndDate").value
+    };
+    const button = $("createLeaseButton");
+    button.disabled = true;
+    try {
+        await api("/gis/leases", { method: "POST", body: JSON.stringify(payload) });
+        notify("Lease created and recorded on the blockchain.", "success");
+        $("leaseCreateForm").reset();
+        await loadLeaseManagement();
+    } catch (error) { notify(error.message, "error"); }
+    finally { button.disabled = false; }
+}
+
+async function renewLeaseRecord(leaseId, previousEndDate) {
+    const endDate = prompt("Enter the new lease end date (YYYY-MM-DD):");
+    if (!endDate) return;
+    try {
+        await api(`/gis/leases/${encodeURIComponent(leaseId)}/renew`, {
+            method: "POST", body: JSON.stringify({ startDate: previousEndDate, endDate })
+        });
+        notify("Renewal created as a new linked lease.", "success");
+        await loadLeaseManagement();
+    } catch (error) { notify(error.message, "error"); }
+}
+
+async function terminateLeaseRecord(leaseId) {
+    const reason = prompt("Enter the reason for early lease termination:");
+    if (!reason || !reason.trim()) return;
+    try {
+        await api(`/gis/leases/${encodeURIComponent(leaseId)}/terminate`, {
+            method: "POST", body: JSON.stringify({ reason: reason.trim() })
+        });
+        notify("Lease terminated and blockchain record updated.", "success");
+        await loadLeaseManagement();
+    } catch (error) { notify(error.message, "error"); }
+}
+
+async function finalizeLeaseRecord(leaseId) {
+    try {
+        await api(`/gis/leases/${encodeURIComponent(leaseId)}/finalize-expiry`, { method: "POST", body: "{}" });
+        notify("Lease expiry finalized.", "success");
+        await loadLeaseManagement();
+    } catch (error) { notify(error.message, "error"); }
+}
+
+let supervisorUsers = [];
+let supervisorRegions = [];
+
+function updateSupervisorRegionField() {
+    const role = $("supervisorUserRole")?.value;
+    const regionField = $("supervisorRegionField");
+    const regionSelect = $("supervisorUserRegion");
+
+    if (!regionField || !regionSelect) return;
+
+    const officer = role === "LAND_ADMIN_OFFICER";
+
+    regionField.classList.toggle("hidden", !officer);
+    regionSelect.required = officer;
+}
+
+async function loadUserManagement() {
+    if (
+        !identity ||
+        identity.role !== "SUPERVISORY_AUTHORITY"
+    ) {
+        notify("Only the supervisory authority can manage users.", "error");
+        showPage("dashboard");
+        return;
+    }
+
+    const container = $("supervisorUserTableContainer");
+
+    if (container) {
+        container.innerHTML = `
+            <div class="empty">
+                <h3>Loading users...</h3>
+                <p>Fetching registered accounts.</p>
+            </div>
+        `;
+    }
+
+    try {
+        const [userResult, regionResult] = await Promise.all([
+            api("/users"),
+            api("/users/regions")
+        ]);
+
+        supervisorUsers = extractArray(userResult);
+        supervisorRegions = extractArray(regionResult);
+
+        renderSupervisorRegions();
+        renderSupervisorUsers();
+
+    } catch (error) {
+        console.error("Supervisor user loading failed:", error);
+
+        if (container) {
+            container.innerHTML = `
+                <div class="empty">
+                    <h3>Unable to load users</h3>
+                    <p>${escapeHtml(error.message)}</p>
+                </div>
+            `;
+        }
+
+        notify(error.message, "error");
+    }
+}
+
+function renderSupervisorRegions() {
+    const select = $("supervisorUserRegion");
+    if (!select) return;
+
+    if (!supervisorRegions.length) {
+        select.innerHTML = `
+            <option value="">No active regions available</option>
+        `;
+        return;
+    }
+
+    select.innerHTML = `
+        <option value="">Select a region</option>
+        ${supervisorRegions.map(region => `
+            <option value="${escapeHtml(region.regionId)}">
+                ${escapeHtml(region.name)}
+            </option>
+        `).join("")}
+    `;
+}
+
+function renderSupervisorUsers() {
+    const container = $("supervisorUserTableContainer");
+    if (!container) return;
+
+    const search = (
+        $("supervisorUserSearch")?.value || ""
+    ).trim().toLowerCase();
+
+    const filtered = supervisorUsers.filter(user => {
+        const searchable = [
+            user.name,
+            user.walletAddress,
+            user.userId,
+            user.role,
+            user.regionName,
+            user.regionId,
+            user.status
+        ].join(" ").toLowerCase();
+
+        return searchable.includes(search);
+    });
+
+    if (!filtered.length) {
+        container.innerHTML = `
+            <div class="empty">
+                <h3>No matching users</h3>
+                <p>Try another search term or register a new account.</p>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="supervisor-user-table-wrap">
+          <table class="supervisor-user-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Wallet</th>
+                <th>Role</th>
+                <th>Region</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              ${filtered.map(user => {
+                  const active = user.status === "ACTIVE";
+                  const protectedRole =
+                      user.role === "SUPERVISORY_AUTHORITY";
+
+                  return `
+                    <tr>
+                      <td>
+                        <strong>${escapeHtml(user.name)}</strong>
+                        
+                      </td>
+
+                      <td class="supervisor-wallet">
+                        ${escapeHtml(user.walletAddress)}
+                      </td>
+
+                      <td>${escapeHtml(roleLabel(user.role))}</td>
+
+                      <td>
+                        ${escapeHtml(
+                            user.regionName ||
+                            user.regionId ||
+                            (user.role === "CITIZEN" ? "Not assigned" : "-")
+                        )}
+                      </td>
+
+                      <td>
+                        <span class="user-status ${active ? "active" : "inactive"}">
+                          ${escapeHtml(user.status)}
+                        </span>
+                      </td>
+
+                      <td>
+                        ${
+                            protectedRole
+                                ? '<span class="user-protected">Protected</span>'
+                                : active
+                                    ? `
+                                      <button
+                                        type="button"
+                                        class="btn user-action-btn danger"
+                                        data-user-action="deactivate"
+                                        data-user-id="${escapeHtml(user.userId)}"
+                                      >
+                                        Deactivate
+                                      </button>
+                                    `
+                                    : `
+                                      <button
+                                        type="button"
+                                        class="btn user-action-btn success"
+                                        data-user-action="reactivate"
+                                        data-user-id="${escapeHtml(user.userId)}"
+                                      >
+                                        Reactivate
+                                      </button>
+                                    `
+                        }
+                      </td>
+                    </tr>
+                  `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <p class="supervisor-user-count">
+          Showing ${filtered.length} of ${supervisorUsers.length} account(s)
+        </p>
+    `;
+}
+
+async function submitSupervisorUser(event) {
+    event.preventDefault();
+
+    if (
+        !identity ||
+        identity.role !== "SUPERVISORY_AUTHORITY"
+    ) {
+        notify("Unauthorized operation.", "error");
+        return;
+    }
+
+    const name = $("supervisorUserName").value.trim();
+    const walletAddress = $("supervisorUserWallet").value.trim();
+    const role = $("supervisorUserRole").value;
+    const regionId = $("supervisorUserRegion").value;
+
+    if (role === "LAND_ADMIN_OFFICER" && !regionId) {
+        notify("Select an active administrative region.", "error");
+        return;
+    }
+
+    const button = $("supervisorRegisterButton");
+    button.disabled = true;
+    button.textContent = "Registering...";
+
+    try {
+        await api("/users", {
+            method: "POST",
+            body: JSON.stringify({
+                name,
+                walletAddress,
+                role,
+                regionId: role === "LAND_ADMIN_OFFICER" ? regionId : null
+            })
+        });
+
+        $("supervisorUserForm").reset();
+        updateSupervisorRegionField();
+
+        notify("User registered successfully.", "success");
+        await loadUserManagement();
+
+    } catch (error) {
+        console.error("User registration failed:", error);
+        notify(error.message, "error");
+
+    } finally {
+        button.disabled = false;
+        button.textContent = "Register User";
+    }
+}
+
+async function changeSupervisorUserStatus(userId, action) {
+    const user = supervisorUsers.find(
+        item => item.userId === userId
+    );
+
+    if (!user) {
+        notify("Selected user was not found.", "error");
+        return;
+    }
+
+    const deactivate = action === "deactivate";
+
+    const confirmed = window.confirm(
+        deactivate
+            ? `Deactivate ${user.name}? Their blockchain role will be revoked.`
+            : `Reactivate ${user.name}? Their original blockchain role will be restored.`
+    );
+
+    if (!confirmed) return;
+
+    try {
+        await api(
+            `/users/${encodeURIComponent(userId)}/${action}`,
+            { method: "PATCH" }
+        );
+
+        notify(
+            deactivate
+                ? "User deactivated successfully."
+                : "User reactivated successfully.",
+            "success"
+        );
+
+        await loadUserManagement();
+
+    } catch (error) {
+        console.error("User status update failed:", error);
+        notify(error.message, "error");
+    }
+}
+
+function initializeSupervisorUserManagement() {
+    const form = $("supervisorUserForm");
+    const role = $("supervisorUserRole");
+    const search = $("supervisorUserSearch");
+    const table = $("supervisorUserTableContainer");
+
+    if (form && !form.dataset.bound) {
+        form.dataset.bound = "true";
+        form.addEventListener("submit", submitSupervisorUser);
+    }
+
+    if (role && !role.dataset.bound) {
+        role.dataset.bound = "true";
+        role.addEventListener("change", updateSupervisorRegionField);
+    }
+
+    if (search && !search.dataset.bound) {
+        search.dataset.bound = "true";
+        search.addEventListener("input", renderSupervisorUsers);
+    }
+
+    if (table && !table.dataset.bound) {
+        table.dataset.bound = "true";
+
+        table.addEventListener("click", event => {
+            const button = event.target.closest("[data-user-action]");
+            if (!button) return;
+
+            changeSupervisorUserStatus(
+                button.dataset.userId,
+                button.dataset.userAction
+            );
+        });
+    }
+
+    updateSupervisorRegionField();
+}
+
+document.addEventListener(
+    "DOMContentLoaded",
+    initializeSupervisorUserManagement
+);
+
+// =========================================================
+// END SUPERVISOR USER MANAGEMENT
+// =========================================================
+
+
+document.addEventListener("DOMContentLoaded", () => {
+    $("registerAreaUnit")?.addEventListener("change", updateParcelDerivedFields);
+    $("zoneAreaUnit")?.addEventListener("change", updateZoneGeometry);
+    $("leaseCreateForm")?.addEventListener("submit", submitLeaseCreation);
+    $("zoneCreateForm")?.addEventListener("submit", submitZoneCreation);
+    $("resetZoneForm")?.addEventListener("click", () => setTimeout(clearZoneMap, 0));
+});

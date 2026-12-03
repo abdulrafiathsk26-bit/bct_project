@@ -6,6 +6,13 @@ const {
     allocateLand
 } = require("../controllers/allocation.controller");
 
-router.post("/", allocateLand);
+const actorMiddleware =
+    require("../middleware/actor.middleware");
+
+router.post(
+    "/",
+    actorMiddleware,
+    allocateLand
+);
 
 module.exports = router;

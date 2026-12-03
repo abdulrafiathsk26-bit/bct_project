@@ -1,0 +1,98 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261203013526
+Username: LAPTOP-M26U5RTQ\Rafiath's A15
+RunAs User: LAPTOP-M26U5RTQ\Rafiath's A15
+Configuration Name: 
+Machine: LAPTOP-M26U5RTQ (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\Rafiath's A15\AppData\Local\Programs\Microsoft VS Code\661626d0e7\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 16340
+PSVersion: 5.1.26100.9818
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+BuildVersion: 10.0.26100.9818
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+Transcript started, output file is .\login-diagnostic.txt
+
+========== IDENTITY ROUTES ==========
+const express = require("express");
+const router = express.Router();
+const { issueChallenge, verifyWallet } = require("../controllers/identity.controller");
+
+router.post("/challenge", issueChallenge);
+router.post("/verify", verifyWallet);
+
+module.exports = router;
+
+========== IDENTITY CONTROLLER ==========
+const { createChallenge, verifyChallenge } = require("../services/session.service");
+
+function issueChallenge(req, res) {
+    try {
+        const { walletAddress } = req.body || {};
+        const origin = req.get("origin") || `${req.protocol}://${req.get("host")}`;
+        const challenge = createChallenge(walletAddress, origin);
+        return res.json({ status: "success", data: challenge });
+    } catch (error) {
+        return res.status(400).json({ status: "error", message: error.message });
+    }
+}
+
+function verifyWallet(req, res) {
+    try {
+        const result = verifyChallenge(req.body || {});
+        return res.json({ status: "success", data: result });
+    } catch (error) {
+        return res.status(401).json({ status: "error", message: error.message });
+    }
+}
+
+module.exports = { issueChallenge, verifyWallet };
+
+========== IDENTITY SERVICE ==========
+const db = require("../../database/database");
+
+function normalizeAddress(address) {
+    if (typeof address !== "string") return null;
+    const value = address.trim();
+    if (!/^0x[a-fA-F0-9]{40}$/.test(value)) return null;
+    return value.toLowerCase();
+}
+
+function getIdentityByWallet(walletAddress) {
+    const normalizedWallet = normalizeAddress(walletAddress);
+    if (!normalizedWallet) return null;
+    return db.prepare(`
+        SELECT user_id AS userId, name, wallet_address AS walletAddress,
+               role, region_id AS regionId, status
+        FROM users WHERE LOWER(wallet_address) = ? LIMIT 1
+    `).get(normalizedWallet) || null;
+}
+
+function getIdentityByUserId(userId) {
+    if (typeof userId !== "string" || !userId.trim()) return null;
+    return db.prepare(`
+        SELECT user_id AS userId, name, wallet_address AS walletAddress,
+               role, region_id AS regionId, status
+        FROM users WHERE user_id = ? LIMIT 1
+    `).get(userId.trim()) || null;
+}
+
+module.exports = { normalizeAddress, getIdentityByWallet, getIdentityByUserId };
+
+========== AUTH MIDDLEWARE FILES ==========
+
+
+========== FRONTEND LOGIN FUNCTIONS ==========
+
+========== IDENTITY ROUTE MOUNT ==========
+
+========== AUTH CONFIG REFERENCES ==========
+**********************
+Windows PowerShell transcript end
+End time: 20261203013526
+**********************

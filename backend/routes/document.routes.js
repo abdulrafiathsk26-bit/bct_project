@@ -8,7 +8,8 @@ const {
     getDocumentById,
     getDocumentsByLand,
     getDocumentsByRequest,
-    downloadDocument
+    downloadDocument,
+    verifyDocumentIntegrity
 } = require("../controllers/document.controller");
 
 // =====================================================
@@ -31,6 +32,13 @@ router.get("/land/:landId", getDocumentsByLand);
 // GET /api/documents/request/:requestId
 // Retrieve all documents associated with a request.
 router.get("/request/:requestId", getDocumentsByRequest);
+
+// GET /api/documents/:documentId/verify
+// Verify IPFS content and its on-chain document reference.
+router.get(
+    "/:documentId/verify",
+    verifyDocumentIntegrity
+);
 
 // GET /api/documents/:documentId/download
 // Open or download the generated PDF.

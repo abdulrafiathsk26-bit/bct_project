@@ -1,0 +1,29 @@
+LAND REGISTRY — CODE UPDATE
+
+Copy the folders/files in this patch over the matching files in your project. Do not replace your local .env or database/land_records.db. Keep the Ganache workspace you already use.
+
+1) Install dependencies if required:
+   npm install
+
+2) Compile the contract:
+   npm run contract:compile
+
+3) Check that Ganache is running on the RPC configured in .env. The deployment script verifies that Ganache account #0 matches the already-registered supervisor wallet (INITIAL_SUPERVISOR_WALLET, or the previous deployment's recorded deployer).
+
+4) Deploy the new contract (this creates a new address; it does not overwrite the old deployment):
+   npm run contract:deploy
+   When prompted, type exactly: DEPLOY_NEW_CONTRACT
+
+5) Synchronize the existing active user roles, land ownership, and documents with valid SHA-256/IPFS references from SQLite to the new contract:
+   npm run records:sync
+
+6) Start the backend:
+   npm start
+
+The GIS database migration runs automatically when the backend starts. It adds lease lifecycle columns and changes REGION-01 / REGION-02 display names to Krishna / NTR. It does not delete users, lands, allocations, documents, requests, or audit events. The sync command also anchors documents that already have a valid 64-character SHA-256 hash and IPFS CID; documents without both values remain available in SQLite.
+
+The new contract preserves the existing registry function names and adds lease functions. Lease creation and renewal are supervisor-approved; renewal creates a linked record; early termination is reasoned and auditable; expiry is exclusive (a lease is active only while current time is before expiresAt). Lease operations do not change land.currentOwner.
+
+Important: the old deployed contract and old deployment JSON are retained. The new contract has a new address and starts empty. Do not skip records:sync. If the deployer-wallet check fails, STOP; do not change Ganache accounts or seed the database to work around it.
+
+This patch is for the local prototype, not a production land-title system. District display labels are updated, but verified Krishna/NTR district boundary GeoJSON and exact APSAC WMS layer identifiers were not present in the supplied project archive; no fabricated boundary data is included.

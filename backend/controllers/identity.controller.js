@@ -1,85 +1,23 @@
-const {
-    getIdentityByWallet: findIdentityByWallet,
-    getIdentityByUserId: findIdentityByUserId
-} = require("../services/identity.service");
+const { createChallenge, verifyChallenge } = require("../services/session.service");
 
-function getIdentityByWallet(req, res) {
+function issueChallenge(req, res) {
     try {
-        const { walletAddress } = req.params;
-
-        if (!walletAddress) {
-            return res.status(400).json({
-                status: "error",
-                message: "Wallet address is required."
-            });
-        }
-
-        const identity = findIdentityByWallet(walletAddress);
-
-        if (!identity) {
-            return res.status(404).json({
-                status: "error",
-                message: "No identity found for this wallet address."
-            });
-        }
-
-        res.json({
-            status: "success",
-            data: identity
-        });
-
+        const { walletAddress } = req.body || {};
+        const origin = req.get("origin") || `${req.protocol}://${req.get("host")}`;
+        const challenge = createChallenge(walletAddress, origin);
+        return res.json({ status: "success", data: challenge });
     } catch (error) {
-        console.error(
-            "Get identity by wallet error:",
-            error.message
-        );
-
-        res.status(500).json({
-            status: "error",
-            message: error.message
-        });
+        return res.status(400).json({ status: "error", message: error.message });
     }
 }
 
-function getIdentityByUserId(req, res) {
+function verifyWallet(req, res) {
     try {
-        const { userId } = req.params;
-
-        if (!userId) {
-            return res.status(400).json({
-                status: "error",
-                message: "User ID is required."
-            });
-        }
-
-        const identity = findIdentityByUserId(userId);
-
-        if (!identity) {
-            return res.status(404).json({
-                status: "error",
-                message: "User identity not found."
-            });
-        }
-
-        res.json({
-            status: "success",
-            data: identity
-        });
-
+        const result = verifyChallenge(req.body || {});
+        return res.json({ status: "success", data: result });
     } catch (error) {
-        console.error(
-            "Get identity by user ID error:",
-            error.message
-        );
-
-        res.status(500).json({
-            status: "error",
-            message: error.message
-        });
+        return res.status(401).json({ status: "error", message: error.message });
     }
 }
 
-module.exports = {
-    getIdentityByWallet,
-    getIdentityByUserId
-};
+module.exports = { issueChallenge, verifyWallet };

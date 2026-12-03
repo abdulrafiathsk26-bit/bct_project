@@ -1,0 +1,1383 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261203011519
+Username: LAPTOP-M26U5RTQ\Rafiath's A15
+RunAs User: LAPTOP-M26U5RTQ\Rafiath's A15
+Configuration Name: 
+Machine: LAPTOP-M26U5RTQ (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\Rafiath's A15\AppData\Local\Programs\Microsoft VS Code\661626d0e7\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 16340
+PSVersion: 5.1.26100.9818
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+BuildVersion: 10.0.26100.9818
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+Transcript started, output file is .\supervisor-integration-inspection.txt
+
+========== 1. BLOCKCHAIN SERVICE ROLE FUNCTIONS ==========
+
+  backend\services\blockchain.service.js:19:);
+  backend\services\blockchain.service.js:20:
+  backend\services\blockchain.service.js:21:if (!fs.existsSync(deploymentPath)) {
+  backend\services\blockchain.service.js:22:    throw new Error(
+> backend\services\blockchain.service.js:23:        "LandRegistryV2 deployment
+artifact not found. Deploy the V2 contract first."
+  backend\services\blockchain.service.js:24:    );
+  backend\services\blockchain.service.js:25:}
+  backend\services\blockchain.service.js:26:
+  backend\services\blockchain.service.js:27:let deployment;
+  backend\services\blockchain.service.js:28:
+  backend\services\blockchain.service.js:29:try {
+  backend\services\blockchain.service.js:30:    deployment = JSON.parse(
+  backend\services\blockchain.service.js:31:        fs.readFileSync(
+  backend\services\blockchain.service.js:32:            deploymentPath,
+  backend\services\blockchain.service.js:33:            "utf8"
+  backend\services\blockchain.service.js:34:        )
+  backend\services\blockchain.service.js:35:    );
+  backend\services\blockchain.service.js:40:}
+  backend\services\blockchain.service.js:41:
+  backend\services\blockchain.service.js:42:if (
+  backend\services\blockchain.service.js:43:    !deployment ||
+> backend\services\blockchain.service.js:44:    !deployment.contractAddress ||
+  backend\services\blockchain.service.js:45:    !deployment.abi
+  backend\services\blockchain.service.js:46:) {
+  backend\services\blockchain.service.js:47:    throw new Error(
+  backend\services\blockchain.service.js:48:        "Invalid LandRegistryV2
+deployment artifact."
+  backend\services\blockchain.service.js:49:    );
+  backend\services\blockchain.service.js:50:}
+  backend\services\blockchain.service.js:51:
+> backend\services\blockchain.service.js:52:const contractAddress =
+> backend\services\blockchain.service.js:53:    deployment.contractAddress;
+  backend\services\blockchain.service.js:54:
+> backend\services\blockchain.service.js:55:const contractAbi =
+  backend\services\blockchain.service.js:56:    deployment.abi;
+  backend\services\blockchain.service.js:57:
+  backend\services\blockchain.service.js:58://
+=========================================================
+> backend\services\blockchain.service.js:59:// CONTRACT ADDRESS VALIDATION
+  backend\services\blockchain.service.js:60://
+=========================================================
+  backend\services\blockchain.service.js:61:
+  backend\services\blockchain.service.js:62:if (
+  backend\services\blockchain.service.js:63:    !ethers.isAddress(
+> backend\services\blockchain.service.js:64:        contractAddress
+  backend\services\blockchain.service.js:65:    )
+  backend\services\blockchain.service.js:66:) {
+  backend\services\blockchain.service.js:67:    throw new Error(
+> backend\services\blockchain.service.js:68:        `Invalid deployed contract
+address: ${contractAddress}`
+  backend\services\blockchain.service.js:69:    );
+  backend\services\blockchain.service.js:70:}
+  backend\services\blockchain.service.js:71:
+  backend\services\blockchain.service.js:72://
+=========================================================
+  backend\services\blockchain.service.js:73:// PROVIDER
+  backend\services\blockchain.service.js:74://
+=========================================================
+  backend\services\blockchain.service.js:75:
+  backend\services\blockchain.service.js:76:const provider =
+  backend\services\blockchain.service.js:77:    new ethers.JsonRpcProvider(
+  backend\services\blockchain.service.js:78:        BLOCKCHAIN_RPC_URL
+  backend\services\blockchain.service.js:79:    );
+  backend\services\blockchain.service.js:80:
+  backend\services\blockchain.service.js:81://
+=========================================================
+> backend\services\blockchain.service.js:82:// READ-ONLY CONTRACT
+  backend\services\blockchain.service.js:83://
+=========================================================
+  backend\services\blockchain.service.js:84:
+> backend\services\blockchain.service.js:85:const contract =
+> backend\services\blockchain.service.js:86:    new ethers.Contract(
+> backend\services\blockchain.service.js:87:        contractAddress,
+> backend\services\blockchain.service.js:88:        contractAbi,
+  backend\services\blockchain.service.js:89:        provider
+  backend\services\blockchain.service.js:90:    );
+  backend\services\blockchain.service.js:91:
+  backend\services\blockchain.service.js:92://
+=========================================================
+  backend\services\blockchain.service.js:93:// VALIDATION HELPERS
+  backend\services\blockchain.service.js:94://
+=========================================================
+  backend\services\blockchain.service.js:95:
+  backend\services\blockchain.service.js:96:function requireWallet(
+  backend\services\blockchain.service.js:97:    walletAddress
+  backend\services\blockchain.service.js:98:) {
+  backend\services\blockchain.service.js:99:
+  backend\services\blockchain.service.js:100:    if (!walletAddress) {
+  backend\services\blockchain.service.js:168:
+!Number.isSafeInteger(numberValue) ||
+  backend\services\blockchain.service.js:169:        numberValue <= 0
+  backend\services\blockchain.service.js:170:    ) {
+  backend\services\blockchain.service.js:171:        throw new Error(
+> backend\services\blockchain.service.js:172:            `${fieldName} must be a
+positive safe integer because the contract stores it as uint256.`
+  backend\services\blockchain.service.js:173:        );
+  backend\services\blockchain.service.js:174:    }
+  backend\services\blockchain.service.js:175:
+  backend\services\blockchain.service.js:176:    return numberValue;
+  backend\services\blockchain.service.js:177:}
+  backend\services\blockchain.service.js:178:function requireNonNegativeNumber(value,
+fieldName) {
+  backend\services\blockchain.service.js:179:    if (
+  backend\services\blockchain.service.js:180:        value === undefined ||
+  backend\services\blockchain.service.js:181:        value === null ||
+  backend\services\blockchain.service.js:182:        String(value).trim() === ""
+  backend\services\blockchain.service.js:183:    ) {
+  backend\services\blockchain.service.js:184:        throw new Error(`${fieldName} is
+required.`);
+  backend\services\blockchain.service.js:313:    );
+  backend\services\blockchain.service.js:314:}
+  backend\services\blockchain.service.js:315:
+  backend\services\blockchain.service.js:316://
+=========================================================
+> backend\services\blockchain.service.js:317:// WRITABLE CONTRACT
+  backend\services\blockchain.service.js:318://
+=========================================================
+  backend\services\blockchain.service.js:319:
+> backend\services\blockchain.service.js:320:async function getWritableContract(
+  backend\services\blockchain.service.js:321:    walletAddress
+  backend\services\blockchain.service.js:322:) {
+  backend\services\blockchain.service.js:323:
+  backend\services\blockchain.service.js:324:    const signer =
+  backend\services\blockchain.service.js:325:        await getSigner(
+  backend\services\blockchain.service.js:326:            walletAddress
+  backend\services\blockchain.service.js:327:        );
+  backend\services\blockchain.service.js:328:
+> backend\services\blockchain.service.js:329:    return contract.connect(
+  backend\services\blockchain.service.js:330:        signer
+  backend\services\blockchain.service.js:331:    );
+  backend\services\blockchain.service.js:332:}
+  backend\services\blockchain.service.js:333:
+  backend\services\blockchain.service.js:334://
+=========================================================
+  backend\services\blockchain.service.js:335:// BLOCKCHAIN STATUS
+  backend\services\blockchain.service.js:336://
+=========================================================
+  backend\services\blockchain.service.js:337:
+  backend\services\blockchain.service.js:338:async function getBlockchainStatus() {
+  backend\services\blockchain.service.js:339:
+  backend\services\blockchain.service.js:340:    const network =
+  backend\services\blockchain.service.js:341:        await provider.getNetwork();
+  backend\services\blockchain.service.js:390:            accounts.length,
+  backend\services\blockchain.service.js:391:
+  backend\services\blockchain.service.js:392:        accounts,
+  backend\services\blockchain.service.js:393:
+> backend\services\blockchain.service.js:394:        contractAddress
+  backend\services\blockchain.service.js:395:
+  backend\services\blockchain.service.js:396:    };
+  backend\services\blockchain.service.js:397:}
+  backend\services\blockchain.service.js:398:
+  backend\services\blockchain.service.js:399://
+=========================================================
+> backend\services\blockchain.service.js:400:// CONTRACT INFO
+  backend\services\blockchain.service.js:401://
+=========================================================
+  backend\services\blockchain.service.js:402:
+> backend\services\blockchain.service.js:403:async function getContractInfo() {
+  backend\services\blockchain.service.js:404:
+  backend\services\blockchain.service.js:405:    const network =
+  backend\services\blockchain.service.js:406:        await provider.getNetwork();
+  backend\services\blockchain.service.js:407:
+  backend\services\blockchain.service.js:408:    const blockNumber =
+  backend\services\blockchain.service.js:409:        await provider.getBlockNumber();
+  backend\services\blockchain.service.js:410:
+  backend\services\blockchain.service.js:411:    return {
+  backend\services\blockchain.service.js:412:
+> backend\services\blockchain.service.js:413:        contractName:
+> backend\services\blockchain.service.js:414:            deployment.contractName ||
+  backend\services\blockchain.service.js:415:            "LandRegistryV2",
+  backend\services\blockchain.service.js:416:
+> backend\services\blockchain.service.js:417:        contractAddress,
+  backend\services\blockchain.service.js:418:
+  backend\services\blockchain.service.js:419:        chainId:
+  backend\services\blockchain.service.js:420:            network.chainId.toString(),
+  backend\services\blockchain.service.js:421:
+  backend\services\blockchain.service.js:422:        configuredNetworkId:
+  backend\services\blockchain.service.js:423:            String(
+  backend\services\blockchain.service.js:424:                EXPECTED_NETWORK_ID
+  backend\services\blockchain.service.js:425:            ),
+  backend\services\blockchain.service.js:426:
+  backend\services\blockchain.service.js:427:        blockNumber,
+  backend\services\blockchain.service.js:428:
+  backend\services\blockchain.service.js:429:        deployerAddress:
+  backend\services\blockchain.service.js:449:        walletAddress
+  backend\services\blockchain.service.js:450:    );
+  backend\services\blockchain.service.js:451:
+  backend\services\blockchain.service.js:452:    const result =
+> backend\services\blockchain.service.js:453:        await contract.getRole(
+  backend\services\blockchain.service.js:454:            walletAddress
+  backend\services\blockchain.service.js:455:        );
+  backend\services\blockchain.service.js:456:
+  backend\services\blockchain.service.js:457:    return {
+  backend\services\blockchain.service.js:458:
+  backend\services\blockchain.service.js:459:        role:
+  backend\services\blockchain.service.js:460:            Number(
+  backend\services\blockchain.service.js:461:                result[0]
+  backend\services\blockchain.service.js:462:            ),
+  backend\services\blockchain.service.js:463:
+  backend\services\blockchain.service.js:464:        regionId:
+  backend\services\blockchain.service.js:465:            result[1]
+  backend\services\blockchain.service.js:478:    requireWallet(
+  backend\services\blockchain.service.js:479:        walletAddress
+  backend\services\blockchain.service.js:480:    );
+  backend\services\blockchain.service.js:481:
+> backend\services\blockchain.service.js:482:    return contract.getOfficerRegion(
+  backend\services\blockchain.service.js:483:        walletAddress
+  backend\services\blockchain.service.js:484:    );
+  backend\services\blockchain.service.js:485:}
+  backend\services\blockchain.service.js:486:
+  backend\services\blockchain.service.js:487://
+=========================================================
+  backend\services\blockchain.service.js:488:// READ — LAND
+  backend\services\blockchain.service.js:489://
+=========================================================
+  backend\services\blockchain.service.js:490:
+  backend\services\blockchain.service.js:491:async function getBlockchainLand(
+  backend\services\blockchain.service.js:492:    landId
+  backend\services\blockchain.service.js:493:) {
+  backend\services\blockchain.service.js:494:
+  backend\services\blockchain.service.js:496:        landId,
+  backend\services\blockchain.service.js:497:        "Land ID"
+  backend\services\blockchain.service.js:498:    );
+  backend\services\blockchain.service.js:499:
+> backend\services\blockchain.service.js:500:    return contract.getLand(
+  backend\services\blockchain.service.js:501:        landId
+  backend\services\blockchain.service.js:502:    );
+  backend\services\blockchain.service.js:503:}
+  backend\services\blockchain.service.js:504:
+  backend\services\blockchain.service.js:505://
+=========================================================
+  backend\services\blockchain.service.js:506:// READ — TRANSFER
+  backend\services\blockchain.service.js:507://
+=========================================================
+  backend\services\blockchain.service.js:508:
+  backend\services\blockchain.service.js:509:async function getBlockchainTransfer(
+  backend\services\blockchain.service.js:510:    transferId
+  backend\services\blockchain.service.js:511:) {
+  backend\services\blockchain.service.js:512:
+  backend\services\blockchain.service.js:514:        transferId,
+  backend\services\blockchain.service.js:515:        "Transfer ID"
+  backend\services\blockchain.service.js:516:    );
+  backend\services\blockchain.service.js:517:
+> backend\services\blockchain.service.js:518:    return contract.getTransfer(
+  backend\services\blockchain.service.js:519:        transferId
+  backend\services\blockchain.service.js:520:    );
+  backend\services\blockchain.service.js:521:}
+  backend\services\blockchain.service.js:522:
+  backend\services\blockchain.service.js:523://
+=========================================================
+  backend\services\blockchain.service.js:524:// READ — LAND UPDATE
+  backend\services\blockchain.service.js:525://
+=========================================================
+  backend\services\blockchain.service.js:526:
+  backend\services\blockchain.service.js:527:async function getBlockchainLandUpdate(
+  backend\services\blockchain.service.js:528:    requestId
+  backend\services\blockchain.service.js:529:) {
+  backend\services\blockchain.service.js:530:
+  backend\services\blockchain.service.js:532:        requestId,
+  backend\services\blockchain.service.js:533:        "Request ID"
+  backend\services\blockchain.service.js:534:    );
+  backend\services\blockchain.service.js:535:
+> backend\services\blockchain.service.js:536:    return contract.getLandUpdate(
+  backend\services\blockchain.service.js:537:        requestId
+  backend\services\blockchain.service.js:538:    );
+  backend\services\blockchain.service.js:539:}
+  backend\services\blockchain.service.js:540:
+  backend\services\blockchain.service.js:541://
+=========================================================
+  backend\services\blockchain.service.js:542:// READ — DOCUMENT
+  backend\services\blockchain.service.js:543://
+=========================================================
+  backend\services\blockchain.service.js:544:
+  backend\services\blockchain.service.js:545:async function getBlockchainDocument(
+  backend\services\blockchain.service.js:546:    documentId
+  backend\services\blockchain.service.js:547:) {
+  backend\services\blockchain.service.js:548:
+  backend\services\blockchain.service.js:550:        documentId,
+  backend\services\blockchain.service.js:551:        "Document ID"
+  backend\services\blockchain.service.js:552:    );
+  backend\services\blockchain.service.js:553:
+> backend\services\blockchain.service.js:554:    return contract.getDocument(
+  backend\services\blockchain.service.js:555:        documentId
+  backend\services\blockchain.service.js:556:    );
+  backend\services\blockchain.service.js:557:}
+  backend\services\blockchain.service.js:558:
+  backend\services\blockchain.service.js:559://
+=========================================================
+  backend\services\blockchain.service.js:560:// WRITE — ASSIGN OFFICER
+  backend\services\blockchain.service.js:561://
+=========================================================
+  backend\services\blockchain.service.js:562:
+> backend\services\blockchain.service.js:563:async function assignOfficer(
+  backend\services\blockchain.service.js:564:    supervisorWallet,
+  backend\services\blockchain.service.js:565:    officerWallet,
+  backend\services\blockchain.service.js:566:    regionId
+  backend\services\blockchain.service.js:567:) {
+  backend\services\blockchain.service.js:568:
+  backend\services\blockchain.service.js:569:    requireWallet(
+  backend\services\blockchain.service.js:570:        supervisorWallet
+  backend\services\blockchain.service.js:571:    );
+  backend\services\blockchain.service.js:572:
+  backend\services\blockchain.service.js:573:    requireWallet(
+  backend\services\blockchain.service.js:574:        officerWallet
+  backend\services\blockchain.service.js:575:    );
+  backend\services\blockchain.service.js:578:        regionId,
+  backend\services\blockchain.service.js:579:        "Region ID"
+  backend\services\blockchain.service.js:580:    );
+  backend\services\blockchain.service.js:581:
+> backend\services\blockchain.service.js:582:    const writableContract =
+> backend\services\blockchain.service.js:583:        await getWritableContract(
+  backend\services\blockchain.service.js:584:            supervisorWallet
+  backend\services\blockchain.service.js:585:        );
+  backend\services\blockchain.service.js:586:
+  backend\services\blockchain.service.js:587:    const tx =
+> backend\services\blockchain.service.js:588:        await
+writableContract.assignOfficer(
+  backend\services\blockchain.service.js:589:            officerWallet,
+  backend\services\blockchain.service.js:590:            regionId
+  backend\services\blockchain.service.js:591:        );
+  backend\services\blockchain.service.js:592:
+  backend\services\blockchain.service.js:593:    const receipt =
+  backend\services\blockchain.service.js:594:        await tx.wait();
+  backend\services\blockchain.service.js:595:
+  backend\services\blockchain.service.js:596:    return {
+  backend\services\blockchain.service.js:597:
+  backend\services\blockchain.service.js:598:        transactionHash:
+  backend\services\blockchain.service.js:599:            transactionResult(
+  backend\services\blockchain.service.js:600:                receipt
+  backend\services\blockchain.service.js:611://
+=========================================================
+  backend\services\blockchain.service.js:612:// WRITE — ASSIGN CITIZEN
+  backend\services\blockchain.service.js:613://
+=========================================================
+  backend\services\blockchain.service.js:614:
+> backend\services\blockchain.service.js:615:async function assignCitizen(
+  backend\services\blockchain.service.js:616:    supervisorWallet,
+  backend\services\blockchain.service.js:617:    citizenWallet
+  backend\services\blockchain.service.js:618:) {
+  backend\services\blockchain.service.js:619:
+  backend\services\blockchain.service.js:620:    requireWallet(
+  backend\services\blockchain.service.js:621:        supervisorWallet
+  backend\services\blockchain.service.js:622:    );
+  backend\services\blockchain.service.js:623:
+  backend\services\blockchain.service.js:624:    requireWallet(
+  backend\services\blockchain.service.js:625:        citizenWallet
+  backend\services\blockchain.service.js:626:    );
+  backend\services\blockchain.service.js:627:
+> backend\services\blockchain.service.js:628:    const writableContract =
+> backend\services\blockchain.service.js:629:        await getWritableContract(
+  backend\services\blockchain.service.js:630:            supervisorWallet
+  backend\services\blockchain.service.js:631:        );
+  backend\services\blockchain.service.js:632:
+  backend\services\blockchain.service.js:633:    const tx =
+> backend\services\blockchain.service.js:634:        await
+writableContract.assignCitizen(
+  backend\services\blockchain.service.js:635:            citizenWallet
+  backend\services\blockchain.service.js:636:        );
+  backend\services\blockchain.service.js:637:
+  backend\services\blockchain.service.js:638:    const receipt =
+  backend\services\blockchain.service.js:639:        await tx.wait();
+  backend\services\blockchain.service.js:640:
+  backend\services\blockchain.service.js:641:    return {
+  backend\services\blockchain.service.js:642:
+  backend\services\blockchain.service.js:643:        transactionHash:
+  backend\services\blockchain.service.js:644:            transactionResult(
+  backend\services\blockchain.service.js:645:                receipt
+  backend\services\blockchain.service.js:646:            ),
+  backend\services\blockchain.service.js:654://
+=========================================================
+  backend\services\blockchain.service.js:655:// WRITE — REVOKE USER ROLE
+  backend\services\blockchain.service.js:656://
+=========================================================
+  backend\services\blockchain.service.js:657:
+> backend\services\blockchain.service.js:658:async function
+revokeUserRole(supervisorWallet, userWallet) {
+  backend\services\blockchain.service.js:659:    requireWallet(supervisorWallet);
+  backend\services\blockchain.service.js:660:    requireWallet(userWallet);
+  backend\services\blockchain.service.js:661:
+> backend\services\blockchain.service.js:662:    const writableContract = await
+getWritableContract(supervisorWallet);
+> backend\services\blockchain.service.js:663:    const tx = await
+writableContract.revokeUser(userWallet);
+  backend\services\blockchain.service.js:664:    const receipt = await tx.wait();
+  backend\services\blockchain.service.js:665:
+  backend\services\blockchain.service.js:666:    return {
+  backend\services\blockchain.service.js:667:        transactionHash:
+transactionResult(receipt),
+  backend\services\blockchain.service.js:668:        walletAddress: userWallet
+  backend\services\blockchain.service.js:669:    };
+  backend\services\blockchain.service.js:670:}
+  backend\services\blockchain.service.js:671:
+  backend\services\blockchain.service.js:672://
+=========================================================
+  backend\services\blockchain.service.js:673:// WRITE — REGISTER LAND
+  backend\services\blockchain.service.js:674://
+=========================================================
+  backend\services\blockchain.service.js:675:
+  backend\services\blockchain.service.js:718:        regionId,
+  backend\services\blockchain.service.js:719:        "Region ID"
+  backend\services\blockchain.service.js:720:    );
+  backend\services\blockchain.service.js:721:
+> backend\services\blockchain.service.js:722:    const writableContract =
+> backend\services\blockchain.service.js:723:        await getWritableContract(
+  backend\services\blockchain.service.js:724:            officerWallet
+  backend\services\blockchain.service.js:725:        );
+  backend\services\blockchain.service.js:726:
+  backend\services\blockchain.service.js:727:    const tx =
+> backend\services\blockchain.service.js:728:        await
+writableContract.registerLand(
+  backend\services\blockchain.service.js:729:
+  backend\services\blockchain.service.js:730:            landId,
+  backend\services\blockchain.service.js:731:
+  backend\services\blockchain.service.js:732:            surveyNumber,
+  backend\services\blockchain.service.js:733:
+  backend\services\blockchain.service.js:734:            String(validatedArea),
+  backend\services\blockchain.service.js:735:
+  backend\services\blockchain.service.js:736:            areaUnit,
+  backend\services\blockchain.service.js:737:
+  backend\services\blockchain.service.js:738:            location,
+  backend\services\blockchain.service.js:739:
+  backend\services\blockchain.service.js:740:            landUseType || "",
+  backend\services\blockchain.service.js:786:        landId,
+  backend\services\blockchain.service.js:787:        "Land ID"
+  backend\services\blockchain.service.js:788:    );
+  backend\services\blockchain.service.js:789:
+> backend\services\blockchain.service.js:790:    const writableContract =
+> backend\services\blockchain.service.js:791:        await getWritableContract(
+  backend\services\blockchain.service.js:792:            officerWallet
+  backend\services\blockchain.service.js:793:        );
+  backend\services\blockchain.service.js:794:
+  backend\services\blockchain.service.js:795:    const tx =
+> backend\services\blockchain.service.js:796:        await
+writableContract.allocateLand(
+  backend\services\blockchain.service.js:797:
+  backend\services\blockchain.service.js:798:            landId,
+  backend\services\blockchain.service.js:799:
+  backend\services\blockchain.service.js:800:            citizenAddress
+  backend\services\blockchain.service.js:801:
+  backend\services\blockchain.service.js:802:        );
+  backend\services\blockchain.service.js:803:
+  backend\services\blockchain.service.js:804:    const receipt =
+  backend\services\blockchain.service.js:805:        await tx.wait();
+  backend\services\blockchain.service.js:806:
+  backend\services\blockchain.service.js:807:    return {
+  backend\services\blockchain.service.js:808:
+  backend\services\blockchain.service.js:847:        landId,
+  backend\services\blockchain.service.js:848:        "Land ID"
+  backend\services\blockchain.service.js:849:    );
+  backend\services\blockchain.service.js:850:
+> backend\services\blockchain.service.js:851:    const writableContract =
+> backend\services\blockchain.service.js:852:        await getWritableContract(
+  backend\services\blockchain.service.js:853:            sellerWallet
+  backend\services\blockchain.service.js:854:        );
+  backend\services\blockchain.service.js:855:
+  backend\services\blockchain.service.js:856:    const tx =
+> backend\services\blockchain.service.js:857:        await
+writableContract.proposeTransfer(
+  backend\services\blockchain.service.js:858:
+  backend\services\blockchain.service.js:859:            transferId,
+  backend\services\blockchain.service.js:860:
+  backend\services\blockchain.service.js:861:            landId,
+  backend\services\blockchain.service.js:862:
+  backend\services\blockchain.service.js:863:            buyerAddress,
+  backend\services\blockchain.service.js:864:
+  backend\services\blockchain.service.js:865:            reason || ""
+  backend\services\blockchain.service.js:866:
+  backend\services\blockchain.service.js:867:        );
+  backend\services\blockchain.service.js:868:
+  backend\services\blockchain.service.js:869:    const receipt =
+  backend\services\blockchain.service.js:905:        transferId,
+  backend\services\blockchain.service.js:906:        "Transfer ID"
+  backend\services\blockchain.service.js:907:    );
+  backend\services\blockchain.service.js:908:
+> backend\services\blockchain.service.js:909:    const writableContract =
+> backend\services\blockchain.service.js:910:        await getWritableContract(
+  backend\services\blockchain.service.js:911:            buyerWallet
+  backend\services\blockchain.service.js:912:        );
+  backend\services\blockchain.service.js:913:
+  backend\services\blockchain.service.js:914:    const tx =
+> backend\services\blockchain.service.js:915:        await
+writableContract.acceptTransfer(
+  backend\services\blockchain.service.js:916:            transferId
+  backend\services\blockchain.service.js:917:        );
+  backend\services\blockchain.service.js:918:
+  backend\services\blockchain.service.js:919:    const receipt =
+  backend\services\blockchain.service.js:920:        await tx.wait();
+  backend\services\blockchain.service.js:921:
+  backend\services\blockchain.service.js:922:    return {
+  backend\services\blockchain.service.js:923:
+  backend\services\blockchain.service.js:924:        transactionHash:
+  backend\services\blockchain.service.js:925:            transactionResult(
+  backend\services\blockchain.service.js:926:                receipt
+  backend\services\blockchain.service.js:927:            ),
+  backend\services\blockchain.service.js:948:        transferId,
+  backend\services\blockchain.service.js:949:        "Transfer ID"
+  backend\services\blockchain.service.js:950:    );
+  backend\services\blockchain.service.js:951:
+> backend\services\blockchain.service.js:952:    const writableContract =
+> backend\services\blockchain.service.js:953:        await getWritableContract(
+  backend\services\blockchain.service.js:954:            officerWallet
+  backend\services\blockchain.service.js:955:        );
+  backend\services\blockchain.service.js:956:
+  backend\services\blockchain.service.js:957:    const tx =
+> backend\services\blockchain.service.js:958:        await
+writableContract.approveTransfer(
+  backend\services\blockchain.service.js:959:            transferId
+  backend\services\blockchain.service.js:960:        );
+  backend\services\blockchain.service.js:961:
+  backend\services\blockchain.service.js:962:    const receipt =
+  backend\services\blockchain.service.js:963:        await tx.wait();
+  backend\services\blockchain.service.js:964:
+  backend\services\blockchain.service.js:965:    return {
+  backend\services\blockchain.service.js:966:
+  backend\services\blockchain.service.js:967:        transactionHash:
+  backend\services\blockchain.service.js:968:            transactionResult(
+  backend\services\blockchain.service.js:969:                receipt
+  backend\services\blockchain.service.js:970:            ),
+  backend\services\blockchain.service.js:992:        transferId,
+  backend\services\blockchain.service.js:993:        "Transfer ID"
+  backend\services\blockchain.service.js:994:    );
+  backend\services\blockchain.service.js:995:
+> backend\services\blockchain.service.js:996:    const writableContract =
+> backend\services\blockchain.service.js:997:        await getWritableContract(
+  backend\services\blockchain.service.js:998:            officerWallet
+  backend\services\blockchain.service.js:999:        );
+  backend\services\blockchain.service.js:1000:
+  backend\services\blockchain.service.js:1001:    const tx =
+> backend\services\blockchain.service.js:1002:        await
+writableContract.rejectTransfer(
+  backend\services\blockchain.service.js:1003:
+  backend\services\blockchain.service.js:1004:            transferId,
+  backend\services\blockchain.service.js:1005:
+  backend\services\blockchain.service.js:1006:            reason || ""
+  backend\services\blockchain.service.js:1007:
+  backend\services\blockchain.service.js:1008:        );
+  backend\services\blockchain.service.js:1009:
+  backend\services\blockchain.service.js:1010:    const receipt =
+  backend\services\blockchain.service.js:1011:        await tx.wait();
+  backend\services\blockchain.service.js:1012:
+  backend\services\blockchain.service.js:1013:    return {
+  backend\services\blockchain.service.js:1014:
+  backend\services\blockchain.service.js:1072:        );
+  backend\services\blockchain.service.js:1073:
+  backend\services\blockchain.service.js:1074:    }
+  backend\services\blockchain.service.js:1075:
+> backend\services\blockchain.service.js:1076:    const writableContract =
+> backend\services\blockchain.service.js:1077:        await getWritableContract(
+  backend\services\blockchain.service.js:1078:            citizenWallet
+  backend\services\blockchain.service.js:1079:        );
+  backend\services\blockchain.service.js:1080:
+  backend\services\blockchain.service.js:1081:    const tx =
+> backend\services\blockchain.service.js:1082:        await
+writableContract.proposeLandUpdate(
+  backend\services\blockchain.service.js:1083:
+  backend\services\blockchain.service.js:1084:            requestId,
+  backend\services\blockchain.service.js:1085:
+  backend\services\blockchain.service.js:1086:            landId,
+  backend\services\blockchain.service.js:1087:
+  backend\services\blockchain.service.js:1088:            updateType,
+  backend\services\blockchain.service.js:1089:
+  backend\services\blockchain.service.js:1090:            requestedArea || 0,
+  backend\services\blockchain.service.js:1091:
+  backend\services\blockchain.service.js:1092:            requestedAreaUnit || "",
+  backend\services\blockchain.service.js:1093:
+  backend\services\blockchain.service.js:1094:            requestedLandUse || "",
+  backend\services\blockchain.service.js:1135:        requestId,
+  backend\services\blockchain.service.js:1136:        "Request ID"
+  backend\services\blockchain.service.js:1137:    );
+  backend\services\blockchain.service.js:1138:
+> backend\services\blockchain.service.js:1139:    const writableContract =
+> backend\services\blockchain.service.js:1140:        await getWritableContract(
+  backend\services\blockchain.service.js:1141:            officerWallet
+  backend\services\blockchain.service.js:1142:        );
+  backend\services\blockchain.service.js:1143:
+  backend\services\blockchain.service.js:1144:    const tx =
+> backend\services\blockchain.service.js:1145:        await
+writableContract.approveLandUpdate(
+  backend\services\blockchain.service.js:1146:            requestId
+  backend\services\blockchain.service.js:1147:        );
+  backend\services\blockchain.service.js:1148:
+  backend\services\blockchain.service.js:1149:    const receipt =
+  backend\services\blockchain.service.js:1150:        await tx.wait();
+  backend\services\blockchain.service.js:1151:
+  backend\services\blockchain.service.js:1152:    return {
+  backend\services\blockchain.service.js:1153:
+  backend\services\blockchain.service.js:1154:        transactionHash:
+  backend\services\blockchain.service.js:1155:            transactionResult(
+  backend\services\blockchain.service.js:1156:                receipt
+  backend\services\blockchain.service.js:1157:            ),
+  backend\services\blockchain.service.js:1179:        requestId,
+  backend\services\blockchain.service.js:1180:        "Request ID"
+  backend\services\blockchain.service.js:1181:    );
+  backend\services\blockchain.service.js:1182:
+> backend\services\blockchain.service.js:1183:    const writableContract =
+> backend\services\blockchain.service.js:1184:        await getWritableContract(
+  backend\services\blockchain.service.js:1185:            officerWallet
+  backend\services\blockchain.service.js:1186:        );
+  backend\services\blockchain.service.js:1187:
+  backend\services\blockchain.service.js:1188:    const tx =
+> backend\services\blockchain.service.js:1189:        await
+writableContract.rejectLandUpdate(
+  backend\services\blockchain.service.js:1190:
+  backend\services\blockchain.service.js:1191:            requestId,
+  backend\services\blockchain.service.js:1192:
+  backend\services\blockchain.service.js:1193:            reason || ""
+  backend\services\blockchain.service.js:1194:
+  backend\services\blockchain.service.js:1195:        );
+  backend\services\blockchain.service.js:1196:
+  backend\services\blockchain.service.js:1197:    const receipt =
+  backend\services\blockchain.service.js:1198:        await tx.wait();
+  backend\services\blockchain.service.js:1199:
+  backend\services\blockchain.service.js:1200:    return {
+  backend\services\blockchain.service.js:1201:
+  backend\services\blockchain.service.js:1259:        ipfsCid,
+  backend\services\blockchain.service.js:1260:        "IPFS CID"
+  backend\services\blockchain.service.js:1261:    );
+  backend\services\blockchain.service.js:1262:
+> backend\services\blockchain.service.js:1263:    const writableContract =
+> backend\services\blockchain.service.js:1264:        await getWritableContract(
+  backend\services\blockchain.service.js:1265:            officerWallet
+  backend\services\blockchain.service.js:1266:        );
+  backend\services\blockchain.service.js:1267:
+  backend\services\blockchain.service.js:1268:    const tx =
+> backend\services\blockchain.service.js:1269:        await
+writableContract.anchorDocument(
+  backend\services\blockchain.service.js:1270:
+  backend\services\blockchain.service.js:1271:            documentId,
+  backend\services\blockchain.service.js:1272:
+  backend\services\blockchain.service.js:1273:            landId,
+  backend\services\blockchain.service.js:1274:
+  backend\services\blockchain.service.js:1275:            transactionId,
+  backend\services\blockchain.service.js:1276:
+  backend\services\blockchain.service.js:1277:            documentType,
+  backend\services\blockchain.service.js:1278:
+  backend\services\blockchain.service.js:1279:            sha256Hash,
+  backend\services\blockchain.service.js:1280:
+  backend\services\blockchain.service.js:1281:            ipfsCid
+  backend\services\blockchain.service.js:1310://
+=========================================================
+  backend\services\blockchain.service.js:1311:// EXPORTS
+  backend\services\blockchain.service.js:1312://
+=========================================================
+  backend\services\blockchain.service.js:1313:
+> backend\services\blockchain.service.js:1314:module.exports = {
+  backend\services\blockchain.service.js:1315:
+  backend\services\blockchain.service.js:1316:    provider,
+  backend\services\blockchain.service.js:1317:
+> backend\services\blockchain.service.js:1318:    contract,
+  backend\services\blockchain.service.js:1319:
+> backend\services\blockchain.service.js:1320:    contractAddress,
+  backend\services\blockchain.service.js:1321:
+> backend\services\blockchain.service.js:1322:    contractAbi,
+  backend\services\blockchain.service.js:1323:
+  backend\services\blockchain.service.js:1324:    getSigner,
+  backend\services\blockchain.service.js:1325:
+> backend\services\blockchain.service.js:1326:    getWritableContract,
+  backend\services\blockchain.service.js:1327:
+  backend\services\blockchain.service.js:1328:    validateNetwork,
+  backend\services\blockchain.service.js:1329:
+  backend\services\blockchain.service.js:1330:    getBlockchainStatus,
+  backend\services\blockchain.service.js:1331:
+> backend\services\blockchain.service.js:1332:    getContractInfo,
+  backend\services\blockchain.service.js:1333:
+  backend\services\blockchain.service.js:1334:    getBlockchainRole,
+  backend\services\blockchain.service.js:1335:
+  backend\services\blockchain.service.js:1336:    getOfficerRegion,
+  backend\services\blockchain.service.js:1337:
+  backend\services\blockchain.service.js:1338:    getBlockchainLand,
+  backend\services\blockchain.service.js:1339:
+  backend\services\blockchain.service.js:1340:    getBlockchainTransfer,
+  backend\services\blockchain.service.js:1341:
+  backend\services\blockchain.service.js:1342:    getBlockchainLandUpdate,
+  backend\services\blockchain.service.js:1343:
+  backend\services\blockchain.service.js:1344:    getBlockchainDocument,
+  backend\services\blockchain.service.js:1345:
+  backend\services\blockchain.service.js:1346:    assignOfficer,
+  backend\services\blockchain.service.js:1347:
+> backend\services\blockchain.service.js:1348:    revokeUserRole,
+  backend\services\blockchain.service.js:1349:
+  backend\services\blockchain.service.js:1350:    assignCitizen,
+  backend\services\blockchain.service.js:1351:
+  backend\services\blockchain.service.js:1352:    registerLand,
+  backend\services\blockchain.service.js:1353:
+  backend\services\blockchain.service.js:1354:    allocateLand,
+  backend\services\blockchain.service.js:1355:
+  backend\services\blockchain.service.js:1356:    proposeTransfer,
+  backend\services\blockchain.service.js:1357:
+  backend\services\blockchain.service.js:1358:    acceptTransfer,
+  backend\services\blockchain.service.js:1359:
+  backend\services\blockchain.service.js:1360:    approveTransfer,
+
+========== 2. AUDIT ROUTES AND CONTROLLER ==========
+
+--- D:\Blockchain-Land-Record-V2_D_READY_SAFETY\backend\controllers\audit.controller.js ---
+const auditService =
+    require("../services/audit.service");
+
+
+function getAuditEventsByEntity(
+    req,
+    res
+) {
+
+    try {
+
+        const {
+            entityType,
+            entityId
+        } = req.params;
+
+
+        const events =
+            auditService.getAuditEventsByEntity(
+                entityType,
+                entityId
+            );
+
+
+        res.json({
+            status: "success",
+            count:
+                events.length,
+            events
+        });
+
+    } catch (error) {
+
+        console.error(
+            "Get audit events error:",
+            error.message
+        );
+
+
+        res.status(500).json({
+            status: "error",
+            message:
+                "Failed to retrieve audit events"
+        });
+    }
+}
+
+
+function getAllAuditEvents(
+    req,
+    res
+) {
+
+    try {
+
+        const events =
+            auditService.getAllAuditEvents();
+
+
+        res.json({
+            status: "success",
+            count:
+                events.length,
+            events
+        });
+
+    } catch (error) {
+
+        console.error(
+            "Get all audit events error:",
+            error.message
+        );
+
+
+        res.status(500).json({
+            status: "error",
+            message:
+                "Failed to retrieve audit events"
+        });
+    }
+}
+
+
+module.exports = {
+    getAuditEventsByEntity,
+    getAllAuditEvents
+};
+
+--- D:\Blockchain-Land-Record-V2_D_READY_SAFETY\backend\routes\audit.routes.js ---
+const express = require("express");
+
+const router =
+    express.Router();
+
+const {
+    getAuditEventsByEntity,
+    getAllAuditEvents
+} =
+    require("../controllers/audit.controller");
+
+router.get(
+    "/",
+    getAllAuditEvents
+);
+
+router.get(
+    "/:entityType/:entityId",
+    getAuditEventsByEntity
+);
+
+module.exports = router;
+
+--- D:\Blockchain-Land-Record-V2_D_READY_SAFETY\backend\services\audit.service.js ---
+const db = require("../../database/database");
+
+
+function createAuditEvent({
+    entityType,
+    entityId,
+    action,
+    performedBy = null,
+    details = null
+}) {
+
+    const createdAt =
+        new Date().toISOString();
+
+
+    const result =
+        db.prepare(`
+            INSERT INTO audit_events (
+                entity_type,
+                entity_id,
+                action,
+                performed_by,
+                details,
+                created_at
+            )
+            VALUES (
+                ?, ?, ?, ?, ?, ?
+            )
+        `).run(
+            entityType,
+            entityId,
+            action,
+            performedBy,
+            details
+                ? JSON.stringify(details)
+                : null,
+            createdAt
+        );
+
+
+    return db.prepare(`
+        SELECT
+            event_id AS eventId,
+            entity_type AS entityType,
+            entity_id AS entityId,
+            action,
+            performed_by AS performedBy,
+            details,
+            created_at AS createdAt
+        FROM audit_events
+        WHERE event_id = ?
+    `).get(result.lastInsertRowid);
+}
+
+
+function getAuditEventsByEntity(
+    entityType,
+    entityId
+) {
+
+    const rows =
+        db.prepare(`
+            SELECT
+                event_id AS eventId,
+                entity_type AS entityType,
+                entity_id AS entityId,
+                action,
+                performed_by AS performedBy,
+                details,
+                created_at AS createdAt
+            FROM audit_events
+            WHERE
+                entity_type = ?
+                AND entity_id = ?
+            ORDER BY created_at ASC
+        `).all(
+            entityType,
+            entityId
+        );
+
+
+    return rows.map(
+        formatAuditEvent
+    );
+}
+
+
+function getAllAuditEvents() {
+
+    const rows =
+        db.prepare(`
+            SELECT
+                event_id AS eventId,
+                entity_type AS entityType,
+                entity_id AS entityId,
+                action,
+                performed_by AS performedBy,
+                details,
+                created_at AS createdAt
+            FROM audit_events
+            ORDER BY created_at ASC
+        `).all();
+
+
+    return rows.map(
+        formatAuditEvent
+    );
+}
+
+
+function formatAuditEvent(row) {
+
+    let details =
+        row.details;
+
+
+    if (details) {
+
+        try {
+            details =
+                JSON.parse(details);
+        } catch (error) {
+            // Keep original string
+        }
+    }
+
+
+    return {
+        eventId:
+            row.eventId,
+
+        entityType:
+            row.entityType,
+
+        entityId:
+            row.entityId,
+
+        action:
+            row.action,
+
+        performedBy:
+            row.performedBy,
+
+        details,
+
+        createdAt:
+            row.createdAt
+    };
+}
+
+
+module.exports = {
+    createAuditEvent,
+    getAuditEventsByEntity,
+    getAllAuditEvents
+};
+
+========== 3. NAVIGATION FUNCTION ==========
+function configureNavigation() {
+
+    const navigation =
+        $("mainNavigation");
+
+    if (!navigation) {
+        return;
+    }
+
+
+    const buttons =
+        navigation.querySelectorAll(
+            ".nav-btn"
+        );
+
+
+    /* -----------------------------------------
+       PUBLIC
+       ----------------------------------------- */
+
+    if (!identity) {
+
+        navigation.classList.add(
+            "hidden"
+        );
+
+        return;
+    }
+
+
+    navigation.classList.remove(
+        "hidden"
+    );
+
+
+    let labels = {};
+
+
+    /* -----------------------------------------
+       CITIZEN
+       ----------------------------------------- */
+
+    if (
+        identity.role ===
+        "CITIZEN"
+    ) {
+
+        labels = {
+
+            dashboard:
+                "Dashboard",
+
+            lands:
+                "My Land",
+
+            requests:
+                "My Requests",
+
+            documents:
+                "My Documents",
+
+            history:
+                "Land History",
+
+            audit:
+                null
+        };
+    }
+
+
+    /* -----------------------------------------
+       LAND ADMINISTRATION OFFICER
+       ----------------------------------------- */
+
+    else if (
+        identity.role ===
+        "LAND_ADMIN_OFFICER"
+    ) {
+
+        labels = {
+
+            dashboard:
+                "Dashboard",
+
+            lands:
+                "Regional Registry",
+
+            requests:
+                "Review Requests",
+
+            documents:
+                "Registry Documents",
+
+            history:
+
+========== 4. PAGE SWITCHING FUNCTION ==========
+function showPage(page) {
+
+    /*
+     * Public users are allowed to use only
+     * the public dashboard and land search.
+     */
+
+    if (
+        !identity &&
+        page !== "dashboard" &&
+        page !== "lands"
+    ) {
+
+        page = "dashboard";
+    }
+
+
+    document
+        .querySelectorAll(".page")
+        .forEach(
+            section => {
+                section.classList.add(
+                    "hidden"
+                );
+            }
+        );
+
+
+    const target =
+        $(`page-${page}`);
+
+
+    if (target) {
+
+        target.classList.remove(
+            "hidden"
+        );
+    }
+
+
+    document
+        .querySelectorAll(".nav-btn")
+        .forEach(
+            button => {
+
+                button.classList.toggle(
+                    "active",
+                    button.dataset.page === page
+                );
+            }
+        );
+
+
+    switch (page) {
+
+        case "dashboard":
+
+            loadDashboard();
+
+            break;
+
+
+        case "lands":
+
+            loadAllLands();
+
+            break;
+
+
+        case "requests":
+
+            if (!identity) {
+                break;
+            }
+
+            configureRequestForm();
+
+            loadRequests();
+
+            break;
+
+
+        case "documents":
+
+            if (!identity) {
+                break;
+            }
+
+            loadDocuments();
+
+            break;
+
+
+        case "history":
+
+            if (!identity) {
+                break;
+            }
+
+            break;
+
+
+        case "audit":
+
+========== 5. ROLE ACTIONS FUNCTION ==========
+function configureRoleActions() {
+
+    const actions =
+        $("landActions");
+
+    if (!actions) {
+        return;
+    }
+
+    if (
+        identity?.role ===
+        "LAND_ADMIN_OFFICER"
+    ) {
+
+        actions.innerHTML = `
+
+            <div class="panel-heading">
+
+                <div>
+
+                    <span class="eyebrow">
+                        OFFICER OPERATIONS
+                    </span>
+
+                    <h3>
+                        Regional Land Administration
+                    </h3>
+
+                    <p>
+                        Register new parcels or allocate
+                        available government land.
+                    </p>
+
+                </div>
+
+            </div>
+
+            <div class="actions">
+
+                <button
+                    id="registerLandButton"
+                    type="button"
+                    class="btn primary"
+                    onclick="openRegister()"
+                >
+                    Register New Land
+                </button>
+
+                <button
+                    id="allocationButton"
+                    type="button"
+                    class="btn secondary"
+                    onclick="openAllocation()"
+                >
+                    Allocate Government Land
+                </button>
+
+            </div>
+        `;
+
+        return;
+    }
+
+    actions.innerHTML = "";
+}
+
+/* =========================================================
+   LAND REGISTRY
+   ========================================================= */
+
+async function loadAllLands() {
+
+    /*
+     * Public users must never receive the complete
+     * registry through the "Show Records" action.
+     */
+
+    if (!identity) {
+
+        notify(
+            "Public access requires a specific Land ID or Survey Number search.",
+            "info"
+        );
+
+        return;
+    }
+
+
+    try {
+
+        const result =
+            await api("/lands");
+
+
+        let lands =
+            extractArray(result);
+
+
+        /* CITIZEN */
+
+        if (
+            identity.role ===
+            "CITIZEN"
+        ) {
+
+            lands =
+                lands.filter(
+                    land =>
+                        land.currentOwnerId ===
+                        identity.userId
+                );
+        }
+
+
+        /* OFFICER */
+
+        else if (
+
+========== 6. INITIALIZATION FUNCTION ==========
+async function initializeApplication() {
+
+    if (!identity) {
+
+        renderPublicDashboard();
+
+        return;
+    }
+
+
+    configureRoleActions();
+
+
+    configureRequestForm();
+
+
+    await Promise.allSettled([
+
+        loadDashboard(),
+
+        loadRequests(),
+
+        loadDocuments(),
+
+        loadAudit()
+
+    ]);
+
+
+    showPage("dashboard");
+}
+
+
+/* =========================================================
+   PAGE NAVIGATION
+   ========================================================= */
+
+function showPage(page) {
+
+========== 7. REGION DATA AND API ROUTES ==========
+  backend\controllers\user.controller.js:55:        }
+  backend\controllers\user.controller.js:56:        if (normalizedRole ===
+'LAND_ADMIN_OFFICER') {
+> backend\controllers\user.controller.js:57:            const region =
+db.prepare("SELECT region_id FROM regions WHERE region_id = ? AND status =
+'ACTIVE'").get(String(regionId));
+  backend\controllers\user.controller.js:58:            if (!region) return
+res.status(400).json({ status: "error", message: "Selected region does not exist or
+is inactive." });
+  backend\controllers\user.controller.js:59:        }
+  backend\controllers\user.controller.js:60:
+  backend\controllers\user.controller.js:61:        const prefix = normalizedRole ===
+'CITIZEN' ? 'CIT' : 'OFF';
+  backend\services\gis.service.js:185:    const region = db.prepare(`
+  backend\services\gis.service.js:186:        SELECT region_id AS regionId, name,
+status
+> backend\services\gis.service.js:187:        FROM regions
+  backend\services\gis.service.js:188:        WHERE region_id = ?
+  backend\services\gis.service.js:189:    `).get(regionId);
+  backend\services\gis.service.js:190:
+  backend\services\gis.service.js:191:    if (!region || region.status !== "ACTIVE") {
+  backend\services\land.service.js:321:
+  backend\services\land.service.js:322:    if (db.prepare(`
+> backend\services\land.service.js:323:        SELECT 1 FROM regions WHERE region_id
+= ?
+  backend\services\land.service.js:324:    `).get(cleanRegion) === undefined) {
+  backend\services\land.service.js:325:        fail("Specified region does not
+exist.", 404);
+  backend\services\land.service.js:326:    }
+  backend\services\land.service.js:327:
+**********************
+Windows PowerShell transcript end
+End time: 20261203011519
+**********************

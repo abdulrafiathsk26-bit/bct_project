@@ -6,7 +6,11 @@ const BLOCKCHAIN_RPC_URL =
 const EXPECTED_NETWORK_ID =
     process.env.NETWORK_ID || "5778";
 
+const EXPECTED_CHAIN_ID =
+    process.env.CHAIN_ID || "1337";
+
 module.exports = {
     BLOCKCHAIN_RPC_URL,
-    EXPECTED_NETWORK_ID
+    EXPECTED_NETWORK_ID,
+    EXPECTED_CHAIN_ID
 };

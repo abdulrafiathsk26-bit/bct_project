@@ -12,11 +12,10 @@ const {
 const {
     getIdentityByUserId
 } = require("./identity.service");
-
 const {
-    uploadFileToIPFS
+    uploadFileToIPFS,
+    getFileFromIPFS
 } = require("./ipfs.service");
-
 const {
     anchorDocument
 } = require("./blockchain.service");
@@ -2450,7 +2449,252 @@ function renderFinalTransactionPdf(
 
 }
 
+// =========================================================
+// RENDER LEASE AGREEMENT PDF
+// =========================================================
 
+function renderLeaseAgreementPdf(pdf, payload) {
+
+    const {
+        documentId,
+        land,
+        transactionId,
+        allocationId,
+        allocationReason,
+        considerationAmount,
+        effectiveDate,
+        leaseId,
+        lessor,
+        lessee,
+        allocatedBy,
+        startDate,
+        endDate,
+        officer
+    } = payload;
+
+    const margin = 42;
+
+    const width =
+        pdf.page.width - margin * 2;
+
+    let y = drawHeader(
+        pdf,
+        "GOVERNMENT LAND LEASE AGREEMENT",
+        documentId,
+        false
+    );
+
+    y = drawSection(
+        pdf,
+        "DOCUMENT INFORMATION",
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Document ID",
+        documentId,
+        "Lease ID",
+        leaseId,
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Allocation ID",
+        allocationId,
+        "Transaction Reference",
+        transactionId,
+        y,
+        margin,
+        width
+    );
+
+    y = drawSection(
+        pdf,
+        "PROPERTY DETAILS",
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Land Record ID",
+        land.landId,
+        "Survey Number",
+        land.surveyNumber,
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Parcel ID",
+        land.parcelIdentifier,
+        "Parcel Area",
+        `${value(land.parcelArea)} ${value(land.areaUnit)}`,
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Land Type",
+        land.landType,
+        "Land Use",
+        land.landUseType,
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Region",
+        land.regionId,
+        "Zone",
+        land.zone,
+        y,
+        margin,
+        width
+    );
+
+    y = drawSection(
+        pdf,
+        "LEASE PARTIES",
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Lessor / Supervisory Authority",
+        lessor ? lessor.name : "N/A",
+        "Lessor ID",
+        lessor ? lessor.userId : "N/A",
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Lessee",
+        lessee ? lessee.name : "N/A",
+        "Lessee ID",
+        lessee ? lessee.userId : "N/A",
+        y,
+        margin,
+        width
+    );
+
+    y = drawSection(
+        pdf,
+        "LEASE TERMS",
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Lease Start Date",
+        startDate ? formatDate(startDate) : "N/A",
+        "Lease End Date",
+        endDate ? formatDate(endDate) : "N/A",
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Consideration",
+        considerationAmount !== null &&
+        considerationAmount !== undefined &&
+        considerationAmount !== ""
+            ? `INR ${considerationAmount}`
+            : "Not specified",
+        "Effective Date",
+        effectiveDate
+            ? formatDate(effectiveDate)
+            : "N/A",
+        y,
+        margin,
+        width
+    );
+
+    y = drawFullField(
+        pdf,
+        "Lease Purpose / Reason",
+        allocationReason,
+        y,
+        margin,
+        width
+    );
+
+    y = drawSection(
+        pdf,
+        "AUTHORITY VERIFICATION",
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Executing Officer",
+        allocatedBy
+            ? allocatedBy.name
+            : officer
+                ? officer.name
+                : "N/A",
+        "Officer ID",
+        allocatedBy
+            ? allocatedBy.userId
+            : officer
+                ? officer.userId
+                : "N/A",
+        y,
+        margin,
+        width
+    );
+
+    y = drawTwoFields(
+        pdf,
+        "Officer Region",
+        allocatedBy
+            ? allocatedBy.regionId
+            : land.regionId,
+        "Lease Status",
+        "ACTIVE",
+        y,
+        margin,
+        width
+    );
+
+    drawSystemNotice(
+        pdf,
+        y,
+        margin,
+        width,
+        false
+    );
+
+    drawFooter(
+        pdf,
+        documentId,
+        false
+    );
+}
 // =========================================================
 // GENERATE PDF
 // =========================================================
@@ -2530,32 +2774,42 @@ async function generatePdfFile(
             try {
 
                 if (
-                    documentType ===
-                    DOCUMENT_TYPES.ALLOCATION
-                ) {
+    documentType ===
+    "LAND_LEASE_RECORD"
+) {
 
-                    renderAllocationPdf(
-                        pdf,
-                        payload
-                    );
+    renderLeaseAgreementPdf(
+        pdf,
+        payload
+    );
 
-                } else if (
-                    preliminary
-                ) {
+} else if (
+    documentType ===
+    DOCUMENT_TYPES.ALLOCATION
+) {
 
-                    renderPreliminaryPdf(
-                        pdf,
-                        payload
-                    );
+    renderAllocationPdf(
+        pdf,
+        payload
+    );
 
-                } else {
+} else if (
+    preliminary
+) {
 
-                    renderFinalTransactionPdf(
-                        pdf,
-                        payload
-                    );
+    renderPreliminaryPdf(
+        pdf,
+        payload
+    );
 
-                }
+} else {
+
+    renderFinalTransactionPdf(
+        pdf,
+        payload
+    );
+
+}
 
 
                 pdf.end();
@@ -2590,7 +2844,41 @@ async function generatePdfFile(
     );
 
 }
+async function verifyIPFSDocument(document) {
+    if (!document || !document.ipfsCid) {
+        throw new Error(
+            "Document or IPFS CID is missing."
+        );
+    }
 
+    if (!document.sha256Hash) {
+        throw new Error(
+            "Stored document SHA-256 hash is missing."
+        );
+    }
+
+    const fileBuffer =
+        await getFileFromIPFS(document.ipfsCid);
+
+    const retrievedHash =
+        calculateSha256FromBuffer(fileBuffer);
+
+    if (
+        retrievedHash.toLowerCase() !==
+        String(document.sha256Hash).toLowerCase()
+    ) {
+        throw new Error(
+            "IPFS document integrity verification failed. Retrieved content does not match the stored SHA-256 hash."
+        );
+    }
+
+    return {
+        verified: true,
+        cid: document.ipfsCid,
+        sha256Hash: retrievedHash,
+        buffer: fileBuffer
+    };
+}
 
 // =========================================================
 // SHA-256
@@ -2612,7 +2900,18 @@ function calculateSha256(
         .digest("hex");
 
 }
+function calculateSha256FromBuffer(buffer) {
+    if (!Buffer.isBuffer(buffer)) {
+        throw new Error(
+            "Document content must be a Buffer."
+        );
+    }
 
+    return crypto
+        .createHash("sha256")
+        .update(buffer)
+        .digest("hex");
+}
 
 // =========================================================
 // RESOLVE IDENTITY
@@ -3195,7 +3494,14 @@ async function createDocument(
 
         considerationAmount = null,
 
-        effectiveDate = null
+        effectiveDate = null,
+        // Lease agreement
+        leaseId = null,
+        lessorId = null,
+        lesseeId = null,
+        allocatedBy = null,
+        startDate = null,
+        endDate = null
 
     } = payload;
 
@@ -3260,7 +3566,22 @@ async function createDocument(
         resolveIdentity(
             officerId
         );
+        const lessor =
+        resolveIdentity(
+            lessorId
+        );
 
+    const lessee =
+        resolveIdentity(
+            lesseeId ||
+            citizenId
+        );
+
+    const allocatingOfficer =
+        resolveIdentity(
+            allocatedBy ||
+            officerId
+        );
 
     let request =
         null;
@@ -3347,7 +3668,14 @@ async function createDocument(
 
             considerationAmount,
 
-            effectiveDate
+            effectiveDate,
+
+            leaseId,
+            lessor,
+            lessee,
+            allocatedBy: allocatingOfficer,
+            startDate,
+            endDate
 
         });
 
@@ -3880,6 +4208,8 @@ module.exports = {
     getDocumentsByLand,
 
     getDocumentsByRequest,
+
+    verifyIPFSDocument,
 
     calculateSha256
 

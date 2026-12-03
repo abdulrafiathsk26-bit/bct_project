@@ -1,0 +1,938 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261203011606
+Username: LAPTOP-M26U5RTQ\Rafiath's A15
+RunAs User: LAPTOP-M26U5RTQ\Rafiath's A15
+Configuration Name: 
+Machine: LAPTOP-M26U5RTQ (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\Rafiath's A15\AppData\Local\Programs\Microsoft VS Code\661626d0e7\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 16340
+PSVersion: 5.1.26100.9818
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+BuildVersion: 10.0.26100.9818
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+Transcript started, output file is .\supervisor-final-source.txt
+
+========== BLOCKCHAIN SIGNER ==========
+
+// =========================================================
+// VALIDATION HELPERS
+// =========================================================
+
+function requireWallet(
+    walletAddress
+) {
+
+    if (!walletAddress) {
+        throw new Error(
+            "Wallet address is required."
+        );
+    }
+
+    if (
+        !ethers.isAddress(
+            walletAddress
+        )
+    ) {
+        throw new Error(
+            `Invalid wallet address: ${walletAddress}`
+        );
+    }
+}
+
+
+function requireValue(
+    value,
+    fieldName
+) {
+
+    if (
+        value === undefined ||
+        value === null ||
+        value === ""
+    ) {
+        throw new Error(
+            `${fieldName} is required.`
+        );
+    }
+}
+
+
+function requireHash(
+    hash,
+    fieldName = "SHA-256 hash"
+) {
+
+    requireValue(
+        hash,
+        fieldName
+    );
+
+    if (
+        typeof hash !== "string" ||
+        !/^[a-fA-F0-9]{64}$/.test(hash)
+    ) {
+        throw new Error(
+            `${fieldName} must be a valid 64-character hexadecimal SHA-256 hash.`
+        );
+    }
+}
+
+
+function requirePositiveNumber(value, fieldName) {
+    if (
+        value === undefined ||
+        value === null ||
+        String(value).trim() === ""
+    ) {
+        throw new Error(`${fieldName} is required.`);
+    }
+
+    const numberValue = Number(value);
+
+// =========================================================
+// WRITABLE CONTRACT
+// =========================================================
+
+async function getWritableContract(
+    walletAddress
+) {
+
+    const signer =
+        await getSigner(
+            walletAddress
+        );
+
+    return contract.connect(
+        signer
+    );
+}
+
+// =========================================================
+// BLOCKCHAIN STATUS
+// =========================================================
+        "Document ID"
+    );
+
+    return contract.getDocument(
+        documentId
+    );
+}
+
+// =========================================================
+// WRITE â€” ASSIGN OFFICER
+// =========================================================
+
+async function assignOfficer(
+    supervisorWallet,
+    officerWallet,
+    regionId
+) {
+
+    requireWallet(
+        supervisorWallet
+    );
+
+    requireWallet(
+        officerWallet
+    );
+
+    requireValue(
+        regionId,
+        "Region ID"
+    );
+
+    const writableContract =
+        await getWritableContract(
+            supervisorWallet
+        );
+
+    const tx =
+        await writableContract.assignOfficer(
+            officerWallet,
+            regionId
+        );
+
+    const receipt =
+        await tx.wait();
+
+    return {
+
+        transactionHash:
+            transactionResult(
+                receipt
+            ),
+
+        walletAddress:
+            officerWallet,
+
+        regionId
+
+    };
+}
+
+// =========================================================
+// WRITE â€” ASSIGN CITIZEN
+// =========================================================
+
+async function assignCitizen(
+    supervisorWallet,
+    citizenWallet
+) {
+
+    requireWallet(
+        supervisorWallet
+    );
+
+    requireWallet(
+        citizenWallet
+    );
+
+    const writableContract =
+        await getWritableContract(
+            supervisorWallet
+        );
+
+    const tx =
+        await writableContract.assignCitizen(
+            citizenWallet
+        );
+
+    const receipt =
+        await tx.wait();
+
+    return {
+
+        transactionHash:
+            transactionResult(
+                receipt
+            ),
+
+        walletAddress:
+            citizenWallet
+
+    };
+}
+
+// =========================================================
+// WRITE â€” REVOKE USER ROLE
+// =========================================================
+
+async function revokeUserRole(supervisorWallet, userWallet) {
+    requireWallet(supervisorWallet);
+    requireWallet(userWallet);
+
+    const writableContract = await getWritableContract(supervisorWallet);
+    const tx = await writableContract.revokeUser(userWallet);
+    const receipt = await tx.wait();
+
+    return {
+        transactionHash: transactionResult(receipt),
+        walletAddress: userWallet
+    };
+}
+
+// =========================================================
+// WRITE â€” REGISTER LAND
+// =========================================================
+
+async function registerLand(
+
+========== COMPLETE USER CONTROLLER ==========
+const crypto = require("crypto");
+const db = require("../../database/database");
+const { normalizeAddress } = require("../services/identity.service");
+const { assignOfficer, assignCitizen } = require("../services/blockchain.service");
+
+function listUsers(req, res) {
+    try {
+        const users = db.prepare(`
+            SELECT user_id AS userId, name, wallet_address AS walletAddress,
+                   role, region_id AS regionId, status
+            FROM users ORDER BY role, name
+        `).all();
+        return res.json({ status: "success", count: users.length, data: users });
+    } catch (error) {
+        return res.status(500).json({ status: "error", message: "Unable to load users." });
+    }
+}
+
+function getCitizens(req, res) {
+    try {
+        const citizens = db.prepare(`
+            SELECT user_id AS userId, name, wallet_address AS walletAddress,
+                   role, region_id AS regionId, status
+            FROM users WHERE role = 'CITIZEN' AND status = 'ACTIVE'
+            ORDER BY name
+        `).all();
+        return res.json({ status: "success", count: citizens.length, data: citizens });
+    } catch (error) {
+        return res.status(500).json({ status: "error", message: "Unable to load citizens." });
+    }
+}
+
+async function registerUser(req, res) {
+    const { name, walletAddress, role, regionId = null } = req.body || {};
+    const wallet = normalizeAddress(walletAddress);
+    const normalizedRole = String(role || "").trim().toUpperCase();
+
+    if (!name || typeof name !== "string" || name.trim().length < 2) {
+        return res.status(400).json({ status: "error", message: "A valid user name is required." });
+    }
+    if (!wallet) return res.status(400).json({ status: "error", message: "A valid Ethereum wallet address is required." });
+    if (!['CITIZEN', 'LAND_ADMIN_OFFICER'].includes(normalizedRole)) {
+        return res.status(400).json({ status: "error", message: "Only CITIZEN or LAND_ADMIN_OFFICER can be assigned here." });
+    }
+    if (normalizedRole === 'LAND_ADMIN_OFFICER' && !regionId) {
+        return res.status(400).json({ status: "error", message: "An active region is required for an officer." });
+    }
+    if (normalizedRole === 'CITIZEN' && regionId) {
+        return res.status(400).json({ status: "error", message: "Citizens are not assigned an administrative region." });
+    }
+
+    try {
+        if (db.prepare("SELECT 1 FROM users WHERE LOWER(wallet_address) = ?").get(wallet)) {
+            return res.status(409).json({ status: "error", message: "This wallet is already registered." });
+        }
+        if (normalizedRole === 'LAND_ADMIN_OFFICER') {
+            const region = db.prepare("SELECT region_id FROM regions WHERE region_id = ? AND status = 'ACTIVE'").get(String(regionId));
+            if (!region) return res.status(400).json({ status: "error", message: "Selected region does not exist or is inactive." });
+        }
+
+        const prefix = normalizedRole === 'CITIZEN' ? 'CIT' : 'OFF';
+        const userId = `${prefix}-${crypto.randomUUID()}`;
+        const insert = db.prepare(`
+            INSERT INTO users (user_id, name, wallet_address, role, region_id, status)
+            VALUES (?, ?, ?, ?, ?, 'ACTIVE')
+        `);
+        insert.run(userId, name.trim(), wallet, normalizedRole, normalizedRole === 'LAND_ADMIN_OFFICER' ? String(regionId) : null);
+
+        try {
+            // The registered supervisor is the transaction signer. The new user's
+            // wallet does not need to be one of Ganache's unlocked accounts.
+            if (normalizedRole === 'LAND_ADMIN_OFFICER') {
+                await assignOfficer(req.actor.walletAddress, wallet, String(regionId));
+            } else {
+                await assignCitizen(req.actor.walletAddress, wallet);
+            }
+        } catch (chainError) {
+            db.prepare("DELETE FROM users WHERE user_id = ?").run(userId);
+            throw new Error(`Blockchain role assignment failed; database registration was rolled back. ${chainError.message}`);
+        }
+
+        const created = db.prepare(`
+            SELECT user_id AS userId, name, wallet_address AS walletAddress,
+                   role, region_id AS regionId, status
+            FROM users WHERE user_id = ?
+        `).get(userId);
+        return res.status(201).json({ status: "success", message: "User registered and blockchain role assigned.", data: created });
+    } catch (error) {
+        console.error("User registration failed:", error.message);
+        return res.status(400).json({ status: "error", message: error.message });
+    }
+}
+
+module.exports = { listUsers, getCitizens, registerUser };
+
+========== COMPLETE USER ROUTES ==========
+const express = require("express");
+const router = express.Router();
+const actorMiddleware = require("../middleware/actor.middleware");
+const { requireRole } = require("../middleware/role.middleware");
+const { listUsers, getCitizens, registerUser } = require("../controllers/user.controller");
+
+router.use(actorMiddleware);
+router.get("/", requireRole("SUPERVISORY_AUTHORITY"), listUsers);
+router.get("/citizens", requireRole("SUPERVISORY_AUTHORITY", "LAND_ADMIN_OFFICER"), getCitizens);
+router.post("/", requireRole("SUPERVISORY_AUTHORITY"), registerUser);
+
+module.exports = router;
+
+========== NAVIGATION FUNCTION ==========
+function configureNavigation() {
+
+    const navigation =
+        $("mainNavigation");
+
+    if (!navigation) {
+        return;
+    }
+
+
+    const buttons =
+        navigation.querySelectorAll(
+            ".nav-btn"
+        );
+
+
+    /* -----------------------------------------
+       PUBLIC
+       ----------------------------------------- */
+
+    if (!identity) {
+
+        navigation.classList.add(
+            "hidden"
+        );
+
+        return;
+    }
+
+
+    navigation.classList.remove(
+        "hidden"
+    );
+
+
+    let labels = {};
+
+
+    /* -----------------------------------------
+       CITIZEN
+       ----------------------------------------- */
+
+    if (
+        identity.role ===
+        "CITIZEN"
+    ) {
+
+        labels = {
+
+            dashboard:
+                "Dashboard",
+
+            lands:
+                "My Land",
+
+            requests:
+                "My Requests",
+
+            documents:
+                "My Documents",
+
+            history:
+                "Land History",
+
+            audit:
+                null
+        };
+    }
+
+
+    /* -----------------------------------------
+       LAND ADMINISTRATION OFFICER
+       ----------------------------------------- */
+
+    else if (
+        identity.role ===
+        "LAND_ADMIN_OFFICER"
+    ) {
+
+        labels = {
+
+            dashboard:
+                "Dashboard",
+
+            lands:
+                "Regional Registry",
+
+            requests:
+                "Review Requests",
+
+            documents:
+                "Registry Documents",
+
+            history:
+                "Regional History",
+
+            audit:
+                "Regional Audit"
+        };
+    }
+
+
+    /* -----------------------------------------
+       SUPERVISORY AUTHORITY
+       ----------------------------------------- */
+
+    else if (
+        identity.role ===
+        "SUPERVISORY_AUTHORITY"
+    ) {
+
+        labels = {
+
+            dashboard:
+
+========== PAGE SWITCHING FUNCTION ==========
+function showPage(page) {
+
+    /*
+     * Public users are allowed to use only
+     * the public dashboard and land search.
+     */
+
+    if (
+        !identity &&
+        page !== "dashboard" &&
+        page !== "lands"
+    ) {
+
+        page = "dashboard";
+    }
+
+
+    document
+        .querySelectorAll(".page")
+        .forEach(
+            section => {
+                section.classList.add(
+                    "hidden"
+                );
+            }
+        );
+
+
+    const target =
+        $(`page-${page}`);
+
+
+    if (target) {
+
+        target.classList.remove(
+            "hidden"
+        );
+    }
+
+
+    document
+        .querySelectorAll(".nav-btn")
+        .forEach(
+            button => {
+
+                button.classList.toggle(
+                    "active",
+                    button.dataset.page === page
+                );
+            }
+        );
+
+
+    switch (page) {
+
+        case "dashboard":
+
+            loadDashboard();
+
+            break;
+
+
+        case "lands":
+
+            loadAllLands();
+
+            break;
+
+
+        case "requests":
+
+            if (!identity) {
+                break;
+            }
+
+            configureRequestForm();
+
+            loadRequests();
+
+            break;
+
+
+        case "documents":
+
+            if (!identity) {
+                break;
+            }
+
+            loadDocuments();
+
+            break;
+
+
+        case "history":
+
+            if (!identity) {
+                break;
+            }
+
+            break;
+
+
+        case "audit":
+
+            if (
+        !identity ||
+        (
+            identity.role !==
+                "LAND_ADMIN_OFFICER" &&
+            identity.role !==
+                "SUPERVISORY_AUTHORITY"
+        )
+    ) {
+
+        showPage(
+            "dashboard"
+        );
+
+        return;
+    }
+
+
+    loadAudit();
+
+    break;
+    }
+}
+
+
+/* =========================================================
+   PUBLIC DASHBOARD
+   ========================================================= */
+
+function renderPublicDashboard() {
+
+    $("dashboardTitle").textContent =
+        "Public Land Search";
+
+
+    $("dashboardSubtitle").textContent =
+        "Search publicly permitted land information.";
+
+
+    $("statsGrid").innerHTML = `
+
+        <div class="stat">
+
+            <span>
+                Access
+            </span>
+
+            <strong>
+                Public
+            </strong>
+
+            <small>
+                Limited registry view
+            </small>
+
+        </div>
+
+
+        <div class="stat">
+
+            <span>
+                Blockchain
+            </span>
+
+            <strong>
+                ${
+                    blockchainStatus
+                        ? "Online"
+                        : "Offline"
+                }
+            </strong>
+
+            <small>
+                Live network status
+            </small>
+
+        </div>
+
+    `;
+
+
+    $("roleDashboard").innerHTML = `
+
+        <div class="card">
+
+            <div class="card-title">
+
+                <div>
+
+                    <span class="eyebrow">
+                        PUBLIC REGISTRY
+                    </span>
+
+                    <h3>
+                        Search the land registry
+                    </h3>
+
+                    <p>
+                        Search by Land ID or Survey Number.
+                        Only permitted public information
+                        is displayed.
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            <button
+                class="btn primary"
+                onclick="showPage('lands')"
+            >
+                Search Land
+            </button>
+
+        </div>
+
+    `;
+}
+
+
+/* =========================================================
+   DASHBOARD
+   ========================================================= */
+
+async function loadDashboard() {
+
+    if (!identity) {
+
+        renderPublicDashboard();
+
+        return;
+    }
+
+
+    try {
+
+        const [
+            landResult,
+            requestResult
+        ] = await Promise.all([
+
+            api("/lands"),
+
+            api("/requests")
+
+        ]);
+
+
+        let lands =
+            extractArray(
+                landResult
+            );
+
+
+        let requests =
+            extractArray(
+                requestResult
+            );
+
+
+        /* -----------------------------------------
+           CITIZEN
+           ----------------------------------------- */
+
+        if (
+            identity.role ===
+            "CITIZEN"
+        ) {
+
+            lands =
+                lands.filter(
+                    land =>
+                        land.currentOwnerId ===
+                        identity.userId
+                );
+
+
+            requests =
+                requests.filter(
+                    request =>
+                        request.requesterId ===
+                            identity.userId ||
+
+                        request.sellerId ===
+                            identity.userId ||
+
+                        request.buyerId ===
+                            identity.userId
+
+========== HTML NAVIGATION ==========
+        </div>
+      </section>
+
+      <!-- ===================================================
+         AUTHENTICATED NAVIGATION
+    ==================================================== -->
+
+      <nav id="mainNavigation" class="navigation hidden">
+        <button
+          class="nav-btn active"
+          data-page="dashboard"
+          onclick="showPage('dashboard')"
+        >
+          Dashboard
+        </button>
+
+        <button class="nav-btn" data-page="lands" onclick="showPage('lands')">
+          Land Registry
+        </button>
+
+        <button
+          class="nav-btn"
+          data-page="requests"
+          onclick="showPage('requests')"
+        >
+          Requests
+        </button>
+
+        <button
+          class="nav-btn"
+          data-page="documents"
+          onclick="showPage('documents')"
+        >
+          Documents
+        </button>
+
+        <button
+          class="nav-btn"
+          data-page="history"
+          onclick="showPage('history')"
+        >
+          Land History
+        </button>
+
+        <button class="nav-btn" data-page="audit" onclick="showPage('audit')">
+          Audit
+        </button>
+      </nav>
+
+      <!-- ===================================================
+         DASHBOARD
+    ==================================================== -->
+
+      <section id="page-dashboard" class="page">
+        <div class="page-heading">
+          <div>
+
+========== HTML AUDIT SECTION AND END ==========
+        <div id="historyResults" class="content-stack">
+          <div class="empty">
+            <h3>Select a land record</h3>
+
+            <p>The complete lifecycle will appear as a timeline.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================
+         AUDIT
+    ==================================================== -->
+
+      <section id="page-audit" class="page hidden">
+        <div class="page-heading">
+          <div>
+            <span class="eyebrow"> SYSTEM AUDIT </span>
+
+            <h2>Audit Trail</h2>
+
+            <p>
+              Administrative and transaction activity recorded by the system.
+            </p>
+          </div>
+
+          <button class="btn secondary" onclick="loadAudit()">Refresh</button>
+        </div>
+
+        <div id="auditResults" class="content-stack">
+          <div class="empty">
+            <h3>No audit events loaded</h3>
+
+            <p>
+              Administrative activity available to your role will appear here.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- =====================================================
+       FOOTER
+  ====================================================== -->
+
+    <footer class="footer">
+      <div>
+        <strong> Blockchain Land Record Management System </strong>
+
+        <span> V2 Prototype </span>
+      </div>
+
+      <span>
+        Blockchain-backed verification Â· Database registry Â· IPFS documents
+      </span>
+    </footer>
+
+    <!-- =====================================================
+       JAVASCRIPT
+  ====================================================== -->
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
+</html>
+
+========== REGION DATA ==========
+
+  backend\services\blockchain.service.js:472://
+=========================================================
+  backend\services\blockchain.service.js:473:
+> backend\services\blockchain.service.js:474:async function getOfficerRegion(
+  backend\services\blockchain.service.js:475:    walletAddress
+  backend\services\blockchain.service.js:476:) {
+  backend\services\blockchain.service.js:477:
+  backend\services\blockchain.service.js:478:    requireWallet(
+  backend\services\blockchain.service.js:479:        walletAddress
+  backend\services\gis.service.js:124:}
+  backend\services\gis.service.js:125:
+> backend\services\gis.service.js:126:function getActorRegion(actor,
+requestedRegionId = null) {
+  backend\services\gis.service.js:127:    if (actor.role === "LAND_ADMIN_OFFICER") {
+  backend\services\gis.service.js:128:        if (!actor.regionId) {
+  backend\services\gis.service.js:129:            fail("Officer does not have an
+assigned region.", 403);
+  backend\services\gis.service.js:130:        }
+  backend\services\gis.service.js:131:
+  backend\services\gis.service.js:182:}
+  backend\services\gis.service.js:183:
+> backend\services\gis.service.js:184:function getRegion(regionId) {
+  backend\services\gis.service.js:185:    const region = db.prepare(`
+> backend\services\gis.service.js:186:        SELECT region_id AS regionId, name,
+status
+  backend\services\gis.service.js:187:        FROM regions
+  backend\services\gis.service.js:188:        WHERE region_id = ?
+  backend\services\gis.service.js:189:    `).get(regionId);
+  backend\services\gis.service.js:190:
+  backend\services\gis.service.js:191:    if (!region || region.status !== "ACTIVE") {
+  backend\services\gis.service.js:219:}
+  backend\services\gis.service.js:220:
+> backend\services\gis.service.js:221:function assertZoneRegion(zone, actor) {
+  backend\services\gis.service.js:222:    if (
+  backend\services\gis.service.js:223:        actor.role === "LAND_ADMIN_OFFICER" &&
+  backend\services\gis.service.js:224:        actor.regionId !== zone.regionId
+  backend\services\gis.service.js:225:    ) {
+  backend\services\gis.service.js:226:        fail("This zone is outside the
+officer's assigned region.", 403);
+**********************
+Windows PowerShell transcript end
+End time: 20261203011606
+**********************

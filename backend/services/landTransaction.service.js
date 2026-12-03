@@ -20,9 +20,10 @@ const {
 
 const {
     createPreliminaryDocument,
-    createDocument
+    createDocument,
+    updatePreliminaryDocumentStatus,
+    getDocumentsByRequest
 } = require("./document.service");
-
 
 // =========================================================
 // CONSTANTS
@@ -63,6 +64,22 @@ function fail(message, statusCode = 400) {
     throw error;
 }
 
+// Deactivated citizens retain ownership/history, but cannot participate in
+// any new or pending land transaction. Keep this check server-side.
+function requireActiveCitizen(userId, label = "Citizen") {
+    const user = getIdentityByUserId(userId);
+
+    if (!user) {
+        fail(`${label} account was not found.`, 404);
+    }
+
+    if (user.role !== "CITIZEN" || user.status !== "ACTIVE" || !user.walletAddress) {
+        fail(`${label} account must be an active citizen with a registered wallet.`, 403);
+    }
+
+    return user;
+}
+
 function now() {
     return new Date().toISOString();
 }
@@ -84,34 +101,44 @@ function createAuditSafely(payload) {
 
 function generateRequestId() {
     const year = new Date().getFullYear();
+    const prefix = `REQ-${year}-`;
 
     const row = db.prepare(`
-        SELECT COUNT(*) AS count
+        SELECT request_id
         FROM land_requests
-    `).get();
+        WHERE request_id LIKE ?
+        ORDER BY CAST(
+            SUBSTR(request_id, ?) AS INTEGER
+        ) DESC
+        LIMIT 1
+    `).get(`${prefix}%`, prefix.length + 1);
 
-    return `REQ-${year}-${String(row.count + 1).padStart(4, "0")}`;
+    const lastNumber = row
+        ? Number(row.request_id.slice(prefix.length))
+        : 0;
+
+    if (!Number.isSafeInteger(lastNumber) || lastNumber < 0) {
+        fail("Could not generate a valid request ID.", 500);
+    }
+
+    return `${prefix}${String(lastNumber + 1).padStart(4, "0")}`;
 }
 
 function getUpdateType(requestType) {
-    switch (requestType) {
-        case REQUEST_TYPES.AREA_MODIFICATION:
-            return UPDATE_TYPES.AREA_MODIFICATION;
+    const updateTypes = {
+        AREA_MODIFICATION: 1,
+        LAND_USE_MODIFICATION: 2,
+        LAND_TYPE_MODIFICATION: 3,
+        OTHER_MODIFICATION: 4
+    };
 
-        case REQUEST_TYPES.LAND_USE_MODIFICATION:
-            return UPDATE_TYPES.LAND_USE_MODIFICATION;
-
-        case REQUEST_TYPES.LAND_TYPE_MODIFICATION:
-            return UPDATE_TYPES.LAND_TYPE_MODIFICATION;
-
-        case REQUEST_TYPES.OTHER_MODIFICATION:
-            return UPDATE_TYPES.OTHER_MODIFICATION;
-
-        default:
-            return null;
-    }
+    return Object.prototype.hasOwnProperty.call(
+        updateTypes,
+        requestType
+    )
+        ? updateTypes[requestType]
+        : null;
 }
-
 
 // =========================================================
 // GET REQUEST
@@ -292,6 +319,51 @@ async function createRequest(payload) {
         fail("Requester ID is required.");
     }
 
+    if (
+    requestType === REQUEST_TYPES.AREA_MODIFICATION
+    ) {
+    const area = Number(requestedArea);
+
+    if (
+        requestedArea === null ||
+        requestedArea === undefined ||
+        String(requestedArea).trim() === "" ||
+        !Number.isSafeInteger(area) ||
+        area <= 0
+    ) {
+        fail(
+            "Requested area must be a positive safe integer."
+        );
+    }
+
+    if (
+        typeof requestedAreaUnit !== "string" ||
+        !requestedAreaUnit.trim()
+    ) {
+        fail("Requested area unit is required.");
+    }
+    }
+
+    if (
+    requestType === REQUEST_TYPES.LAND_USE_MODIFICATION &&
+    (
+        typeof requestedLandUse !== "string" ||
+        !requestedLandUse.trim()
+    )
+    ) {
+    fail("Requested land use is required.");
+    }
+
+    if (
+    requestType === REQUEST_TYPES.LAND_TYPE_MODIFICATION &&
+    (
+        typeof requestedLandType !== "string" ||
+        !requestedLandType.trim()
+    )
+    ) {
+    fail("Requested land type is required.");
+    }
+
     const requester =
         getIdentityByUserId(requesterId);
 
@@ -446,7 +518,17 @@ async function createRequest(payload) {
 
         const updateType =
             getUpdateType(requestType);
-
+        if (
+    requestType ===
+        REQUEST_TYPES.LAND_TYPE_MODIFICATION ||
+    requestType ===
+        REQUEST_TYPES.OTHER_MODIFICATION
+) {
+    fail(
+        "This modification type is declared in the smart contract but is not implemented by approveLandUpdate(). It cannot be submitted until the Solidity contract is updated and redeployed.",
+        400
+    );
+}
         blockchainResult =
             await proposeLandUpdateOnBlockchain(
                 requester.walletAddress,
@@ -538,7 +620,7 @@ async function createRequest(payload) {
                 requestType,
 
                 requesterId,
-                sellerId || requesterId,
+                requesterId,
                 buyerId,
 
                 reason,
@@ -614,7 +696,7 @@ async function createRequest(payload) {
                 requesterId,
 
                 sellerId:
-                    sellerId || requesterId,
+                    requesterId,
 
                 buyerId
 
@@ -746,13 +828,19 @@ async function acceptRequest(payload) {
 
     const buyer =
         getIdentityByUserId(buyerId);
-
-    if (!buyer) {
-        fail(
-            "Buyer account not found.",
-            404
-        );
-    }
+    
+    if (
+    !buyer ||
+    buyer.role !== "CITIZEN" ||
+    buyer.status !== "ACTIVE" ||
+    !buyer.walletAddress
+    ) {
+    fail(
+        "An active citizen account with a registered wallet is required.",
+        403
+    );
+    }    
+    
 
     const blockchainResult =
         await acceptTransferOnBlockchain(
@@ -826,205 +914,535 @@ async function acceptRequest(payload) {
 // REVIEW REQUEST
 // =========================================================
 
-async function reviewRequest(payload) {
-
+async function reviewRequest(payload = {}) {
     const {
         requestId,
         officerId,
         reviewNotes = ""
     } = payload;
 
-    if (!requestId) {
-        fail("Request ID is required.");
-    }
+    if (!requestId) fail("Request ID is required.");
+    if (!officerId) fail("Officer ID is required.");
 
-    if (!officerId) {
-        fail("Officer ID is required.");
-    }
-
-    const request =
-        getRequestById(requestId);
+    const request = getRequestById(requestId);
 
     if (!request) {
-        fail(
-            "Land request not found.",
-            404
-        );
+        fail("Land request not found.", 404);
     }
 
-    if (
-        request.status !==
-        REQUEST_STATUS.PENDING_AUTHORITY_REVIEW
-    ) {
+    if (request.status !== REQUEST_STATUS.PENDING_AUTHORITY_REVIEW) {
         fail(
             `Request cannot be reviewed from status ${request.status}.`,
             409
         );
     }
 
-    const officer =
-        getIdentityByUserId(officerId);
+    const officer = getIdentityByUserId(officerId);
 
-    if (!officer) {
-        fail(
-            "Officer not found.",
-            404
-        );
-    }
+    if (!officer) fail("Officer not found.", 404);
 
     if (
-        officer.role !==
-        "LAND_ADMIN_OFFICER"
+        officer.role !== "LAND_ADMIN_OFFICER" ||
+        officer.status !== "ACTIVE" ||
+        !officer.walletAddress
     ) {
         fail(
-            "Only a Land Administration Officer can review requests.",
+            "An active Land Administration Officer with a registered wallet is required.",
             403
         );
     }
 
-    const land =
-        getLandById(request.landId);
-
-    if (!land) {
-        fail(
-            "Land record not found.",
-            404
-        );
+    // A pending request cannot be validated while any citizen party is inactive.
+    if (request.requestType === REQUEST_TYPES.OWNERSHIP_TRANSFER) {
+        requireActiveCitizen(request.sellerId, "Seller");
+        requireActiveCitizen(request.buyerId, "Buyer");
+    } else {
+        requireActiveCitizen(request.requesterId, "Requester");
     }
 
-    if (
-        officer.regionId !==
-        land.regionId
-    ) {
+    const land = getLandById(request.landId);
+
+    if (!land) {
+        fail("Land record not found.", 404);
+    }
+
+    if (officer.regionId !== land.regionId) {
         fail(
             "Officer is not authorized for this land region.",
             403
         );
     }
 
-
-    const blockchainLand =
-        await getBlockchainLand(
-            request.landId
-        );
-
+    let blockchainLand;
     let blockchainRequest;
 
-    if (
-        request.requestType ===
-        REQUEST_TYPES.OWNERSHIP_TRANSFER
-    ) {
+    try {
+        blockchainLand = await getBlockchainLand(request.landId);
 
-        blockchainRequest =
-            await getBlockchainTransfer(
-                requestId
-            );
-
-    } else {
-
-        blockchainRequest =
-            await getBlockchainLandUpdate(
-                requestId
-            );
+        if (request.requestType === REQUEST_TYPES.OWNERSHIP_TRANSFER) {
+            blockchainRequest = await getBlockchainTransfer(requestId);
+        } else {
+            blockchainRequest = await getBlockchainLandUpdate(requestId);
+        }
+    } catch (error) {
+        fail(
+            `Blockchain verification failed: ${error.message}`,
+            502
+        );
     }
 
-    if (
-        !blockchainLand ||
-        !blockchainRequest
-    ) {
+    if (!blockchainLand || !blockchainRequest) {
         fail(
-            "Database and blockchain state could not be verified.",
+            "Matching blockchain records could not be found.",
             409
         );
     }
 
-    const reviewedAt =
-        now();
+    const mismatches = [];
+
+    // Convert a database area to an exact uint256-compatible integer.
+    // The Solidity contract stores these fields as uint256.
+    function toAreaBigInt(value, fieldName) {
+        const number = Number(value);
+
+        if (
+            value === null ||
+            value === undefined ||
+            String(value).trim() === "" ||
+            !Number.isSafeInteger(number) ||
+            number < 0
+        ) {
+            mismatches.push(
+                `${fieldName} is not a valid non-negative safe integer.`
+            );
+            return null;
+        }
+
+        return BigInt(number);
+    }
+
+    // -----------------------------------------------------
+    // VERIFY LAND RECORD
+    // -----------------------------------------------------
+
+    // getLand:
+    // [0] landId, [1] surveyNumber, [2] parcelArea,
+    // [3] areaUnit, [4] location, [5] landUseType,
+    // [6] zone, [7] regionId, [8] currentOwner,
+    // [9] status, [10] exists.
+
+    if (blockchainLand[10] !== true) {
+        mismatches.push("Blockchain land record does not exist.");
+    }
+
+    if (String(blockchainLand[0]) !== String(land.landId)) {
+        mismatches.push("Land ID mismatch.");
+    }
+
+    if (String(blockchainLand[1]) !== String(land.surveyNumber)) {
+        mismatches.push("Survey number mismatch.");
+    }
+
+    
+
+    const databaseArea = toAreaBigInt(
+        land.parcelArea,
+        "Database parcel area"
+    );
+
+    if (
+        databaseArea !== null &&
+        BigInt(blockchainLand[2]) !== databaseArea
+    ) {
+        mismatches.push("Parcel area mismatch.");
+    }
+
+    if (String(blockchainLand[3]) !== String(land.areaUnit)) {
+        mismatches.push("Area unit mismatch.");
+    }
+
+    if (String(blockchainLand[4]) !== String(land.location)) {
+        mismatches.push("Location mismatch.");
+    }
+
+    if (String(blockchainLand[5]) !== String(land.landUseType || "")) {
+        mismatches.push("Land-use mismatch.");
+    }
+
+    if (String(blockchainLand[6]) !== String(land.zone || "")) {
+        mismatches.push("Zone mismatch.");
+    }
+
+    if (String(blockchainLand[7]) !== String(land.regionId)) {
+        mismatches.push("Region mismatch.");
+    }
+
+    // -----------------------------------------------------
+// VERIFY REQUEST AGAINST SOLIDITY STRUCTURES
+// -----------------------------------------------------
+
+if (
+    request.requestType ===
+    REQUEST_TYPES.OWNERSHIP_TRANSFER
+) {
+    // TransferProposal:
+    // [0] transferId
+    // [1] landId
+    // [2] seller
+    // [3] buyer
+    // [4] status
+    // [5] reason
+    // [6] exists
+
+    if (blockchainRequest[6] !== true) {
+        mismatches.push(
+            "Blockchain transfer does not exist."
+        );
+    }
+
+    if (
+        String(blockchainRequest[0]) !==
+        String(requestId)
+    ) {
+        mismatches.push("Transfer ID mismatch.");
+    }
+
+    if (
+        String(blockchainRequest[1]) !==
+        String(request.landId)
+    ) {
+        mismatches.push("Transfer land ID mismatch.");
+    }
+
+    // Solidity TransferStatus:
+    // NONE = 0
+    // PENDING_BUYER_ACCEPTANCE = 1
+    // PENDING_AUTHORITY_REVIEW = 2
+    // COMPLETED = 3
+    // REJECTED = 4
+
+    if (Number(blockchainRequest[4]) !== 2) {
+        mismatches.push(
+            "Blockchain transfer is not pending authority review."
+        );
+    }
+
+    const seller =
+        getIdentityByUserId(request.sellerId);
+
+    const buyer =
+        getIdentityByUserId(request.buyerId);
+
+    if (
+        !seller ||
+        !buyer ||
+        !seller.walletAddress ||
+        !buyer.walletAddress
+    ) {
+        mismatches.push(
+            "Seller or buyer identity or wallet is missing."
+        );
+    } else {
+        if (
+            String(blockchainRequest[2]).toLowerCase() !==
+            String(seller.walletAddress).toLowerCase()
+        ) {
+            mismatches.push(
+                "Transfer seller wallet mismatch."
+            );
+        }
+
+        if (
+            String(blockchainRequest[3]).toLowerCase() !==
+            String(buyer.walletAddress).toLowerCase()
+        ) {
+            mismatches.push(
+                "Transfer buyer wallet mismatch."
+            );
+        }
+
+        if (
+            String(blockchainLand[8]).toLowerCase() !==
+            String(seller.walletAddress).toLowerCase()
+        ) {
+            mismatches.push(
+                "Current blockchain owner does not match the transfer seller."
+            );
+        }
+    }
+
+    if (
+        String(blockchainRequest[5]) !==
+        String(request.reason || "")
+    ) {
+        mismatches.push(
+            "Transfer reason mismatch."
+        );
+    }
+
+    // LandStatus.TRANSFER_PENDING = 3
+    if (Number(blockchainLand[9]) !== 3) {
+        mismatches.push(
+            "Blockchain land is not in TRANSFER_PENDING status."
+        );
+    }
+
+} else {
+    // LandUpdateRequest:
+    // [0] requestId
+    // [1] landId
+    // [2] requester
+    // [3] updateType
+    // [4] currentArea
+    // [5] requestedArea
+    // [6] currentAreaUnit
+    // [7] requestedAreaUnit
+    // [8] currentLandUse
+    // [9] requestedLandUse
+    // [10] currentLandType
+    // [11] requestedLandType
+    // [12] reason
+    // [13] status
+    // [14] exists
+
+    if (blockchainRequest[14] !== true) {
+        mismatches.push(
+            "Blockchain land-update request does not exist."
+        );
+    }
+
+    if (
+        String(blockchainRequest[0]) !==
+        String(requestId)
+    ) {
+        mismatches.push("Update request ID mismatch.");
+    }
+
+    if (
+        String(blockchainRequest[1]) !==
+        String(request.landId)
+    ) {
+        mismatches.push("Update land ID mismatch.");
+    }
+
+    const requester =
+        getIdentityByUserId(request.requesterId);
+
+    if (
+        !requester ||
+        !requester.walletAddress ||
+        String(blockchainRequest[2]).toLowerCase() !==
+        String(requester.walletAddress).toLowerCase()
+    ) {
+        mismatches.push(
+            "Update requester wallet mismatch."
+        );
+    }
+
+    if (
+        !requester ||
+        land.currentOwnerId !== request.requesterId
+    ) {
+        mismatches.push(
+            "Database land owner does not match the request owner."
+        );
+    } else if (
+        String(blockchainLand[8]).toLowerCase() !==
+        String(requester.walletAddress).toLowerCase()
+    ) {
+        mismatches.push(
+            "Blockchain land owner does not match the request owner."
+        );
+    }
+
+    const expectedUpdateType =
+        getUpdateType(request.requestType);
+
+    if (
+        expectedUpdateType === null ||
+        Number(blockchainRequest[3]) !== expectedUpdateType
+    ) {
+        mismatches.push(
+            "Blockchain update type does not match the request type."
+        );
+    }
+
+    // Solidity UpdateStatus:
+    // NONE = 0
+    // PENDING_AUTHORITY_REVIEW = 1
+    // APPROVED = 2
+    // REJECTED = 3
+
+    if (Number(blockchainRequest[13]) !== 1) {
+        mismatches.push(
+            "Blockchain land-update request is not pending authority review."
+        );
+    }
+
+    // All update types store the current area and unit.
+    const currentArea = toAreaBigInt(
+        request.currentArea,
+        "Current request area"
+    );
+
+    if (
+        currentArea !== null &&
+        BigInt(blockchainRequest[4]) !== currentArea
+    ) {
+        mismatches.push("Current area mismatch.");
+    }
+
+    if (
+        String(blockchainRequest[6]) !==
+        String(request.currentAreaUnit || "")
+    ) {
+        mismatches.push("Current area unit mismatch.");
+    }
+
+    // Compare only the requested fields relevant to this subtype.
+    if (
+        request.requestType ===
+        REQUEST_TYPES.AREA_MODIFICATION
+    ) {
+        const requestedArea = toAreaBigInt(
+            request.requestedArea,
+            "Requested area"
+        );
+
+        if (
+            requestedArea !== null &&
+            BigInt(blockchainRequest[5]) !== requestedArea
+        ) {
+            mismatches.push("Requested area mismatch.");
+        }
+
+        if (
+            String(blockchainRequest[7]) !==
+            String(request.requestedAreaUnit || "")
+        ) {
+            mismatches.push(
+                "Requested area unit mismatch."
+            );
+        }
+    }
+
+    if (
+        request.requestType ===
+        REQUEST_TYPES.LAND_USE_MODIFICATION
+    ) {
+        if (
+            String(blockchainRequest[8]) !==
+            String(request.currentLandUse || "")
+        ) {
+            mismatches.push("Current land-use mismatch.");
+        }
+
+        if (
+            String(blockchainRequest[9]) !==
+            String(request.requestedLandUse || "")
+        ) {
+            mismatches.push("Requested land-use mismatch.");
+        }
+    }
+
+    // The contract records requestedLandType but does not
+    // store a current landType in the Land structure.
+    // Do not claim a current landType comparison here.
+
+    if (
+        String(blockchainRequest[12]) !==
+        String(request.reason || "")
+    ) {
+        mismatches.push("Update reason mismatch.");
+    }
+
+    // LandStatus.UPDATE_PENDING = 4
+    if (Number(blockchainLand[9]) !== 4) {
+        mismatches.push(
+            "Blockchain land is not in UPDATE_PENDING status."
+        );
+    }
+}
+
+    // -----------------------------------------------------
+    // SAVE VALIDATION RESULT
+    // -----------------------------------------------------
+
+    const reviewedAt = now();
+
+    if (mismatches.length > 0) {
+        const message = mismatches.join(" ");
+
+        db.prepare(`
+            UPDATE land_requests
+            SET
+                validation_result = ?,
+                validation_message = ?,
+                reviewed_by = ?,
+                review_notes = ?,
+                reviewed_at = ?,
+                updated_at = ?
+            WHERE request_id = ?
+        `).run(
+            "FAILED",
+            message,
+            officerId,
+            reviewNotes,
+            reviewedAt,
+            reviewedAt,
+            requestId
+        );
+
+        fail(
+            `Request validation failed: ${message}`,
+            409
+        );
+    }
+
+    const validationMessage =
+        "Database and blockchain records passed the available field checks.";
 
     db.prepare(`
         UPDATE land_requests
-
         SET
-
             validation_result = ?,
-
             validation_message = ?,
-
             reviewed_by = ?,
-
             review_notes = ?,
-
             validated_at = ?,
-
             reviewed_at = ?,
-
             updated_at = ?
-
         WHERE request_id = ?
     `).run(
-
         "VALIDATED",
-
-        "Database and blockchain state verified by regional officer.",
-
+        validationMessage,
         officerId,
-
         reviewNotes,
-
         reviewedAt,
-
         reviewedAt,
-
         reviewedAt,
-
         requestId
     );
 
-
     createAuditSafely({
-
-        entityType:
-            "LAND_REQUEST",
-
-        entityId:
-            requestId,
-
-        action:
-            "REQUEST_REVIEWED",
-
-        performedBy:
-            officerId,
-
+        entityType: "LAND_REQUEST",
+        entityId: requestId,
+        action: "REQUEST_REVIEWED",
+        performedBy: officerId,
         details: {
-
-            landId:
-                request.landId,
-
-            regionId:
-                land.regionId,
-
-            validation:
-                "VALIDATED"
+            landId: request.landId,
+            regionId: land.regionId,
+            validation: "VALIDATED"
         }
     });
 
-
     return {
-
         requestId,
-
-        status:
-            request.status,
-
-        validationResult:
-            "VALIDATED",
-
-        validationMessage:
-            "Database and blockchain state verified."
+        status: request.status,
+        validationResult: "VALIDATED",
+        validationMessage
     };
 }
-
-
 // =========================================================
 // APPROVE REQUEST
 // =========================================================
@@ -1081,15 +1499,25 @@ async function approveRequest(payload) {
 
 
     if (
-        officer.role !==
-        "LAND_ADMIN_OFFICER"
+    officer.role !== "LAND_ADMIN_OFFICER" ||
+    officer.status !== "ACTIVE" ||
+    !officer.walletAddress
     ) {
-        fail(
-            "Only a Land Administration Officer can approve requests.",
-            403
-        );
+    fail(
+        "An active Land Administration Officer with a registered wallet is required.",
+        403
+    );
     }
 
+
+    // Re-check immediately before approval: deactivation may have happened
+    // after the officer's earlier review. No on-chain approval may proceed.
+    if (request.requestType === REQUEST_TYPES.OWNERSHIP_TRANSFER) {
+        requireActiveCitizen(request.sellerId, "Seller");
+        requireActiveCitizen(request.buyerId, "Buyer");
+    } else {
+        requireActiveCitizen(request.requesterId, "Requester");
+    }
 
     const land =
         getLandById(request.landId);
@@ -1123,75 +1551,134 @@ async function approveRequest(payload) {
         );
     }
 
+    if (
+    request.requestType === REQUEST_TYPES.LAND_TYPE_MODIFICATION ||
+    request.requestType === REQUEST_TYPES.OTHER_MODIFICATION
+) {
+    fail(
+        "This update type is not implemented by the deployed smart contract. Approval is blocked.",
+        409
+    );
+}
+
 
     // -----------------------------------------------------
     // BLOCKCHAIN APPROVAL
     // -----------------------------------------------------
 
     let blockchainResult;
+let blockchainTransfer = null;
+let blockchainUpdate = null;
 
+if (request.requestType === REQUEST_TYPES.OWNERSHIP_TRANSFER) {
+    blockchainTransfer = await getBlockchainTransfer(requestId);
 
     if (
-        request.requestType ===
-        REQUEST_TYPES.OWNERSHIP_TRANSFER
+        !blockchainTransfer ||
+        blockchainTransfer[6] !== true ||
+        String(blockchainTransfer[0]) !== String(requestId) ||
+        String(blockchainTransfer[1]) !== String(request.landId)
     ) {
-
-        const existing =
-            await getBlockchainTransfer(
-                requestId
-            );
-
-        const blockchainStatus =
-            existing
-                ? Number(existing[4])
-                : -1;
-
-
-        /*
-         * STATUS 3 = COMPLETED
-         *
-         * The original approval already completed
-         * the blockchain transaction before SQLite failed.
-         *
-         * Therefore DO NOT send approveTransfer again.
-         */
-
-        if (
-            blockchainStatus === 3
-        ) {
-
-            blockchainResult = {
-
-                transactionHash:
-                    "ALREADY_COMPLETED_ON_BLOCKCHAIN",
-
-                recovered:
-                    true
-            };
-
-        } else {
-
-            blockchainResult =
-                await approveTransferOnBlockchain(
-                    officer.walletAddress,
-                    requestId
-                );
-        }
-
-
-    } else {
-
-        blockchainResult =
-            await approveLandUpdateOnBlockchain(
-                officer.walletAddress,
-                requestId
-            );
+        fail("Blockchain transfer record does not match the database request.", 409);
     }
+
+    if (Number(blockchainTransfer[4]) === 3) {
+        blockchainResult = {
+            transactionHash: "ALREADY_COMPLETED_ON_BLOCKCHAIN",
+            recovered: true
+        };
+    } else if (Number(blockchainTransfer[4]) === 2) {
+        blockchainResult = await approveTransferOnBlockchain(
+            officer.walletAddress,
+            requestId
+        );
+    } else {
+        fail("Blockchain transfer is not awaiting authority approval.", 409);
+    }
+} else {
+    blockchainUpdate = await getBlockchainLandUpdate(requestId);
+
+    if (
+        !blockchainUpdate ||
+        blockchainUpdate[14] !== true ||
+        String(blockchainUpdate[0]) !== String(requestId) ||
+        String(blockchainUpdate[1]) !== String(request.landId)
+    ) {
+        fail("Blockchain update record does not match the database request.", 409);
+    }
+
+    if (Number(blockchainUpdate[13]) === 2) {
+        blockchainResult = {
+            transactionHash: "ALREADY_APPROVED_ON_BLOCKCHAIN",
+            recovered: true
+        };
+    } else if (Number(blockchainUpdate[13]) === 1) {
+        blockchainResult = await approveLandUpdateOnBlockchain(
+            officer.walletAddress,
+            requestId
+        );
+    } else {
+        fail("Blockchain update is not awaiting authority approval.", 409);
+    }
+}
 
 
     const approvedAt =
         now();
+    const verifiedLand = await getBlockchainLand(request.landId);
 
+if (
+    !verifiedLand ||
+    verifiedLand[10] !== true ||
+    String(verifiedLand[0]) !== String(request.landId) ||
+    Number(verifiedLand[9]) !== 2
+) {
+    fail("Approved land state could not be verified on the blockchain.", 409);
+}
+
+if (request.requestType === REQUEST_TYPES.OWNERSHIP_TRANSFER) {
+    const buyer = getIdentityByUserId(request.buyerId);
+
+    if (
+        !buyer ||
+        !buyer.walletAddress ||
+        String(verifiedLand[8]).toLowerCase() !==
+            buyer.walletAddress.toLowerCase()
+    ) {
+        fail("Blockchain owner does not match the registered buyer.", 409);
+    }
+} else {
+    const requester = getIdentityByUserId(request.requesterId);
+
+    if (
+        !requester ||
+        !requester.walletAddress ||
+        String(verifiedLand[8]).toLowerCase() !==
+            requester.walletAddress.toLowerCase()
+    ) {
+        fail("Blockchain owner changed unexpectedly during the update.", 409);
+    }
+
+    if (
+        request.requestType === REQUEST_TYPES.AREA_MODIFICATION &&
+        (
+            BigInt(verifiedLand[2]) !== BigInt(request.requestedArea) ||
+            (
+                request.requestedAreaUnit &&
+                String(verifiedLand[3]) !== String(request.requestedAreaUnit)
+            )
+        )
+    ) {
+        fail("Approved area does not match the requested area on the blockchain.", 409);
+    }
+
+    if (
+        request.requestType === REQUEST_TYPES.LAND_USE_MODIFICATION &&
+        String(verifiedLand[5]) !== String(request.requestedLandUse)
+    ) {
+        fail("Approved land use does not match the requested value on the blockchain.", 409);
+    }
+}
     const previousOwnerId =
         land.currentOwnerId;
 
@@ -1245,39 +1732,7 @@ async function approveRequest(payload) {
                 );
 
 
-            } else if (
-                request.requestType ===
-                REQUEST_TYPES.AREA_MODIFICATION
-            ) {
-
-                db.prepare(`
-                    UPDATE lands
-
-                    SET
-
-                        parcel_area = ?,
-
-                        area_unit = ?,
-
-                        status = ?,
-
-                        updated_at = ?
-
-                    WHERE land_id = ?
-                `).run(
-
-                    request.requestedArea,
-
-                    request.requestedAreaUnit ||
-                    land.areaUnit,
-
-                    "ALLOCATED",
-
-                    approvedAt,
-
-                    request.landId
-                );
-
+            
 
             } else if (
                 request.requestType ===
@@ -1307,58 +1762,12 @@ async function approveRequest(payload) {
                     request.landId
                 );
 
-
-            } else if (
-                request.requestType ===
-                REQUEST_TYPES.LAND_TYPE_MODIFICATION
-            ) {
-
-                db.prepare(`
-                    UPDATE lands
-
-                    SET
-
-                        land_type = ?,
-
-                        status = ?,
-
-                        updated_at = ?
-
-                    WHERE land_id = ?
-                `).run(
-
-                    request.requestedLandType,
-
-                    "ALLOCATED",
-
-                    approvedAt,
-
-                    request.landId
-                );
-
-
             } else {
-
-                db.prepare(`
-                    UPDATE lands
-
-                    SET
-
-                        status = ?,
-
-                        updated_at = ?
-
-                    WHERE land_id = ?
-                `).run(
-
-                    "ALLOCATED",
-
-                    approvedAt,
-
-                    request.landId
+                fail(
+                    "Unsupported land modification type. Database update was blocked.",
+                    409
                 );
             }
-
 
             // ---------------------------------------------
             // UPDATE REQUEST
@@ -1531,16 +1940,9 @@ async function approveRequest(payload) {
     ) {
 
         documentType =
-            "LAND_USE_MODIFICATION_RECORD";
+            "LAND_USE_MODIFICATION_RECORD";}
 
-    } else if (
-        request.requestType ===
-        REQUEST_TYPES.LAND_TYPE_MODIFICATION
-    ) {
 
-        documentType =
-            "LAND_TYPE_MODIFICATION_RECORD";
-    }
 
 
         // =====================================================
@@ -1636,6 +2038,31 @@ async function approveRequest(payload) {
         };
     }
 
+        // =====================================================
+    // UPDATE PRELIMINARY DOCUMENT
+    // =====================================================
+
+    let preliminaryDocument = null;
+    let preliminaryDocumentError = null;
+
+    if (request.preliminaryDocumentId) {
+        try {
+            preliminaryDocument =
+                await updatePreliminaryDocumentStatus(
+                    request.preliminaryDocumentId,
+                    "APPROVED",
+                    officerId
+                );
+        } catch (error) {
+            preliminaryDocumentError = error.message;
+
+            console.error(
+                "Preliminary document approval update failed:",
+                error.stack || error.message
+            );
+        }
+    }
+
 
     createAuditSafely({
 
@@ -1703,11 +2130,291 @@ async function approveRequest(payload) {
         },
 
         document:
-            finalDocument
+            finalDocument,
+            preliminaryDocument,
+            preliminaryDocumentError
     };
 }
 
+// =====================================================
+// RECOVER MISSING FINAL DOCUMENT
+// =====================================================
 
+async function recoverFinalDocument(payload) {
+    const {
+        requestId,
+        officerId
+    } = payload;
+
+    if (!requestId) {
+        fail("Request ID is required.");
+    }
+
+    if (!officerId) {
+        fail("Officer ID is required.");
+    }
+
+    const request =
+        getRequestById(requestId);
+
+    if (!request) {
+        fail("Land request not found.", 404);
+    }
+
+    if (
+        request.status !==
+        REQUEST_STATUS.COMPLETED
+    ) {
+        fail(
+            "Final document recovery is allowed only after the land request is completed.",
+            409
+        );
+    }
+
+    const officer =
+        getIdentityByUserId(officerId);
+
+    if (
+        !officer ||
+        officer.role !== "LAND_ADMIN_OFFICER" ||
+        officer.status !== "ACTIVE" ||
+        !officer.walletAddress
+    ) {
+        fail(
+            "An active Land Administration Officer with a registered wallet is required.",
+            403
+        );
+    }
+
+    const land =
+        getLandById(request.landId);
+
+    if (!land) {
+        fail("Land record not found.", 404);
+    }
+
+    if (
+        officer.regionId !==
+        land.regionId
+    ) {
+        fail(
+            "Officer is not authorized for this land region.",
+            403
+        );
+    }
+
+    // -------------------------------------------------
+    // PREVENT DUPLICATE FINAL DOCUMENTS
+    // -------------------------------------------------
+
+    const existingDocuments =
+        getDocumentsByRequest(requestId);
+
+    const existingFinalDocument =
+        existingDocuments.find(document =>
+            !String(document.documentType || "")
+                .toUpperCase()
+                .includes("PRELIMINARY")
+        );
+
+    if (existingFinalDocument) {
+        return {
+            requestId,
+            landId: request.landId,
+            status: REQUEST_STATUS.COMPLETED,
+            documentStatus: "ALREADY_EXISTS",
+            document: existingFinalDocument
+        };
+    }
+
+    // -------------------------------------------------
+    // VERIFY COMPLETED BLOCKCHAIN LAND
+    // -------------------------------------------------
+
+    const blockchainLand =
+        await getBlockchainLand(request.landId);
+
+    if (
+        !blockchainLand ||
+        blockchainLand[10] !== true ||
+        String(blockchainLand[0]) !==
+            String(request.landId) ||
+        Number(blockchainLand[9]) !== 2
+    ) {
+        fail(
+            "The completed blockchain land record could not be verified.",
+            409
+        );
+    }
+
+    let expectedOwnerId;
+
+    let documentType;
+
+    // -------------------------------------------------
+    // VERIFY THE COMPLETED OPERATION
+    // -------------------------------------------------
+
+    if (
+        request.requestType ===
+        REQUEST_TYPES.OWNERSHIP_TRANSFER
+    ) {
+        const blockchainTransfer =
+            await getBlockchainTransfer(requestId);
+
+        if (
+            !blockchainTransfer ||
+            blockchainTransfer[6] !== true ||
+            String(blockchainTransfer[0]) !==
+                String(requestId) ||
+            String(blockchainTransfer[1]) !==
+                String(request.landId) ||
+            Number(blockchainTransfer[4]) !== 3
+        ) {
+            fail(
+                "The blockchain transfer is not confirmed as completed.",
+                409
+            );
+        }
+
+        expectedOwnerId =
+            request.buyerId;
+
+        documentType =
+            "LAND_TRANSFER_RECORD";
+
+    } else {
+        const blockchainUpdate =
+            await getBlockchainLandUpdate(requestId);
+
+        if (
+            !blockchainUpdate ||
+            blockchainUpdate[14] !== true ||
+            String(blockchainUpdate[0]) !==
+                String(requestId) ||
+            String(blockchainUpdate[1]) !==
+                String(request.landId) ||
+            Number(blockchainUpdate[13]) !== 2
+        ) {
+            fail(
+                "The blockchain land update is not confirmed as approved.",
+                409
+            );
+        }
+
+        expectedOwnerId =
+            request.requesterId;
+
+        if (
+            request.requestType ===
+            REQUEST_TYPES.AREA_MODIFICATION
+        ) {
+            documentType =
+                "LAND_AREA_MODIFICATION_RECORD";
+
+            if (
+                BigInt(blockchainLand[2]) !==
+                BigInt(request.requestedArea)
+            ) {
+                fail(
+                    "The completed blockchain area does not match the request.",
+                    409
+                );
+            }
+
+            if (
+                request.requestedAreaUnit &&
+                String(blockchainLand[3]) !==
+                    String(request.requestedAreaUnit)
+            ) {
+                fail(
+                    "The completed blockchain area unit does not match the request.",
+                    409
+                );
+            }
+
+        } else if (
+            request.requestType ===
+            REQUEST_TYPES.LAND_USE_MODIFICATION
+        ) {
+            documentType =
+                "LAND_USE_MODIFICATION_RECORD";
+
+            if (
+                String(blockchainLand[5]) !==
+                String(request.requestedLandUse)
+            ) {
+                fail(
+                    "The completed blockchain land use does not match the request.",
+                    409
+                );
+            }
+
+        } else {
+            fail(
+                "This request type does not have a supported final-document template.",
+                409
+            );
+        }
+    }
+
+    // -------------------------------------------------
+    // VERIFY CURRENT OWNER
+    // -------------------------------------------------
+
+    const expectedOwner =
+        getIdentityByUserId(expectedOwnerId);
+
+    if (
+        !expectedOwner ||
+        !expectedOwner.walletAddress ||
+        String(blockchainLand[8]).toLowerCase() !==
+            expectedOwner.walletAddress.toLowerCase()
+    ) {
+        fail(
+            "The blockchain owner does not match the completed request.",
+            409
+        );
+    }
+
+    // -------------------------------------------------
+    // GENERATE ONLY THE MISSING DOCUMENT
+    // -------------------------------------------------
+
+    const document =
+        await createDocument({
+            documentType,
+            landId: request.landId,
+            requestId,
+            transactionId: requestId,
+            citizenId: expectedOwnerId,
+            sellerId: request.sellerId,
+            officerId,
+            officerWallet: officer.walletAddress,
+            createdBy: officerId
+        });
+
+    createAuditSafely({
+        entityType: "LAND_REQUEST",
+        entityId: requestId,
+        action: "FINAL_DOCUMENT_RECOVERED",
+        performedBy: officerId,
+        details: {
+            landId: request.landId,
+            documentId: document.documentId,
+            documentType,
+            blockchainOperationRepeated: false
+        }
+    });
+
+    return {
+        requestId,
+        landId: request.landId,
+        status: REQUEST_STATUS.COMPLETED,
+        documentStatus: "COMPLETED",
+        document
+    };
+}
 // =========================================================
 // REJECT REQUEST
 // =========================================================
@@ -1746,6 +2453,16 @@ async function rejectRequest(payload) {
         );
     }
 
+    if (
+      request.status !==
+      REQUEST_STATUS.PENDING_AUTHORITY_REVIEW
+    ) {
+     fail(
+        `Request cannot be rejected from status ${request.status}.`,
+        409
+    );
+   }
+
 
     const officer =
         getIdentityByUserId(officerId);
@@ -1759,14 +2476,17 @@ async function rejectRequest(payload) {
 
 
     if (
-        officer.role !==
-        "LAND_ADMIN_OFFICER"
+    officer.role !== "LAND_ADMIN_OFFICER" ||
+    officer.status !== "ACTIVE" ||
+    !officer.walletAddress
     ) {
-        fail(
-            "Only a Land Administration Officer can reject requests.",
-            403
-        );
+    fail(
+        "An active Land Administration Officer with a registered wallet is required.",
+        403
+    );
     }
+
+
 
 
     const land =
@@ -1791,31 +2511,179 @@ async function rejectRequest(payload) {
     }
 
 
+        // -----------------------------------------------------
+    // BLOCKCHAIN REJECTION + RETRY RECOVERY
+    // -----------------------------------------------------
+
     let blockchainResult;
 
+    let blockchainLand;
+    let blockchainRequest;
 
-    if (
-        request.requestType ===
-        REQUEST_TYPES.OWNERSHIP_TRANSFER
-    ) {
+    try {
+        blockchainLand = await getBlockchainLand(request.landId);
 
-        blockchainResult =
-            await rejectTransferOnBlockchain(
-                officer.walletAddress,
-                requestId,
-                reason
-            );
-
-    } else {
-
-        blockchainResult =
-            await rejectLandUpdateOnBlockchain(
-                officer.walletAddress,
-                requestId,
-                reason
-            );
+        if (
+            request.requestType === REQUEST_TYPES.OWNERSHIP_TRANSFER
+        ) {
+            blockchainRequest = await getBlockchainTransfer(requestId);
+        } else {
+            blockchainRequest = await getBlockchainLandUpdate(requestId);
+        }
+    } catch (error) {
+        fail(
+            `Blockchain records could not be verified: ${error.message}`,
+            502
+        );
     }
 
+    if (!blockchainLand || !blockchainRequest) {
+        fail("Matching blockchain records could not be found.", 409);
+    }
+
+    if (
+        blockchainLand[10] !== true ||
+        String(blockchainLand[0]) !== String(request.landId)
+    ) {
+        fail("Blockchain land record does not match the request.", 409);
+    }
+
+    if (
+        request.requestType === REQUEST_TYPES.OWNERSHIP_TRANSFER
+    ) {
+        // TransferStatus:
+        // PENDING_AUTHORITY_REVIEW = 2
+        // REJECTED = 4
+
+        if (
+            blockchainRequest[6] !== true ||
+            String(blockchainRequest[0]) !== String(requestId) ||
+            String(blockchainRequest[1]) !== String(request.landId)
+        ) {
+            fail("Blockchain transfer does not match the database request.", 409);
+        }
+
+        const seller = getIdentityByUserId(request.sellerId);
+
+        if (!seller || !seller.walletAddress) {
+            fail("Registered seller wallet could not be found.", 409);
+        }
+
+        if (
+            String(blockchainRequest[2]).toLowerCase() !==
+            seller.walletAddress.toLowerCase()
+        ) {
+            fail("Blockchain seller does not match the database.", 409);
+        }
+
+        if (
+            String(blockchainLand[8]).toLowerCase() !==
+            seller.walletAddress.toLowerCase()
+        ) {
+            fail("Blockchain land owner does not match the transfer seller.", 409);
+        }
+
+        const transferStatus = Number(blockchainRequest[4]);
+
+        if (transferStatus === 2) {
+            blockchainResult = await rejectTransferOnBlockchain(
+                officer.walletAddress,
+                requestId,
+                reason
+            );
+        } else if (transferStatus === 4) {
+            blockchainResult = {
+                transactionHash: "ALREADY_REJECTED_ON_BLOCKCHAIN",
+                recovered: true
+            };
+        } else {
+            fail(
+                `Blockchain transfer cannot be rejected from status ${transferStatus}.`,
+                409
+            );
+        }
+
+        // Re-read after rejection (or during recovery).
+        blockchainRequest = await getBlockchainTransfer(requestId);
+        blockchainLand = await getBlockchainLand(request.landId);
+
+        if (
+            Number(blockchainRequest[4]) !== 4 ||
+            blockchainRequest[6] !== true ||
+            Number(blockchainLand[9]) !== 2 ||
+            String(blockchainLand[8]).toLowerCase() !==
+                seller.walletAddress.toLowerCase()
+        ) {
+            fail("Blockchain transfer rejection could not be verified.", 409);
+        }
+
+    } else {
+        // UpdateStatus:
+        // PENDING_AUTHORITY_REVIEW = 1
+        // REJECTED = 3
+
+        if (
+            blockchainRequest[14] !== true ||
+            String(blockchainRequest[0]) !== String(requestId) ||
+            String(blockchainRequest[1]) !== String(request.landId)
+        ) {
+            fail("Blockchain update request does not match the database.", 409);
+        }
+
+        const requester = getIdentityByUserId(request.requesterId);
+
+        if (!requester || !requester.walletAddress) {
+            fail("Registered requester wallet could not be found.", 409);
+        }
+
+        if (
+            String(blockchainRequest[2]).toLowerCase() !==
+            requester.walletAddress.toLowerCase()
+        ) {
+            fail("Blockchain requester does not match the database.", 409);
+        }
+
+        if (
+            String(blockchainLand[8]).toLowerCase() !==
+            requester.walletAddress.toLowerCase()
+        ) {
+            fail("Blockchain land owner does not match the request owner.", 409);
+        }
+
+        const updateStatus = Number(blockchainRequest[13]);
+
+        if (updateStatus === 1) {
+            blockchainResult = await rejectLandUpdateOnBlockchain(
+                officer.walletAddress,
+                requestId,
+                reason
+            );
+        } else if (updateStatus === 3) {
+            blockchainResult = {
+                transactionHash: "ALREADY_REJECTED_ON_BLOCKCHAIN",
+                recovered: true
+            };
+        } else {
+            fail(
+                `Blockchain update cannot be rejected from status ${updateStatus}.`,
+                409
+            );
+        }
+
+        // Re-read after rejection (or during recovery).
+        blockchainRequest = await getBlockchainLandUpdate(requestId);
+        blockchainLand = await getBlockchainLand(request.landId);
+
+        if (
+            Number(blockchainRequest[13]) !== 3 ||
+            blockchainRequest[14] !== true ||
+            Number(blockchainLand[9]) !== 2 ||
+            String(blockchainLand[8]).toLowerCase() !==
+                requester.walletAddress.toLowerCase()
+        ) {
+            fail("Blockchain land-update rejection could not be verified.", 409);
+        }
+    }
 
     const rejectedAt =
         now();
@@ -1886,7 +2754,33 @@ async function rejectRequest(payload) {
         });
 
 
-    transaction();
+        transaction();
+
+
+    // =====================================================
+    // UPDATE PRELIMINARY DOCUMENT
+    // =====================================================
+
+    let preliminaryDocument = null;
+    let preliminaryDocumentError = null;
+
+    if (request.preliminaryDocumentId) {
+        try {
+            preliminaryDocument =
+                await updatePreliminaryDocumentStatus(
+                    request.preliminaryDocumentId,
+                    "REJECTED",
+                    officerId
+                );
+        } catch (error) {
+            preliminaryDocumentError = error.message;
+
+            console.error(
+                "Preliminary document rejection update failed:",
+                error.stack || error.message
+            );
+        }
+    }
 
 
     createAuditSafely({
@@ -1919,6 +2813,8 @@ async function rejectRequest(payload) {
     return {
 
         requestId,
+        preliminaryDocument,
+        preliminaryDocumentError,
 
         status:
             REQUEST_STATUS.REJECTED,
@@ -2027,6 +2923,13 @@ async function recoverCompletedTransfer(payload) {
         );
     }
 
+    if (request.status === REQUEST_STATUS.COMPLETED) {
+    fail(
+        "This request is already completed in the database. Recovery is not required.",
+        409
+    );
+    }
+
 
     if (
         request.requestType !==
@@ -2107,6 +3010,27 @@ async function recoverCompletedTransfer(payload) {
             409
         );
     }
+
+    if (blockchainTransfer[6] !== true) {
+    fail(
+        "Blockchain transfer does not exist.",
+        409
+    );
+}
+
+if (String(blockchainTransfer[0]) !== String(requestId)) {
+    fail(
+        "Blockchain transfer ID mismatch.",
+        409
+    );
+}
+
+if (String(blockchainTransfer[1]) !== String(request.landId)) {
+    fail(
+        "Blockchain transfer land ID mismatch.",
+        409
+    );
+}
 
 
     const transferStatus =
@@ -2394,7 +3318,31 @@ async function recoverCompletedTransfer(payload) {
 
             error:
                 error.message
+
+                
         };
+                let preliminaryDocument = null;
+        let preliminaryDocumentError = null;
+
+        if (request.preliminaryDocumentId) {
+            try {
+                preliminaryDocument =
+                    await updatePreliminaryDocumentStatus(
+                        request.preliminaryDocumentId,
+                        "APPROVED",
+                        officerId
+                    );
+            } catch (preliminaryError) {
+                preliminaryDocumentError =
+                    preliminaryError.message;
+
+                console.error(
+                    "Preliminary document approval update failed:",
+                    preliminaryError.stack ||
+                    preliminaryError.message
+                );
+            }
+        }
     }
 
 
@@ -2438,6 +3386,9 @@ async function recoverCompletedTransfer(payload) {
     return {
 
         requestId,
+        preliminaryDocument,
+
+        preliminaryDocumentError,
 
         landId:
             request.landId,
@@ -2484,6 +3435,8 @@ module.exports = {
     reviewRequest,
 
     approveRequest,
+
+    recoverFinalDocument,
 
     rejectRequest,
 

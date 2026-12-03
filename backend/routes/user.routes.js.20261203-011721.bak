@@ -1,0 +1,12 @@
+const express = require("express");
+const router = express.Router();
+const actorMiddleware = require("../middleware/actor.middleware");
+const { requireRole } = require("../middleware/role.middleware");
+const { listUsers, getCitizens, registerUser } = require("../controllers/user.controller");
+
+router.use(actorMiddleware);
+router.get("/", requireRole("SUPERVISORY_AUTHORITY"), listUsers);
+router.get("/citizens", requireRole("SUPERVISORY_AUTHORITY", "LAND_ADMIN_OFFICER"), getCitizens);
+router.post("/", requireRole("SUPERVISORY_AUTHORITY"), registerUser);
+
+module.exports = router;

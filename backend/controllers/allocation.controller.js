@@ -14,9 +14,12 @@ async function allocateLand(
     try {
 
         const result =
-            await allocationService.allocateLand(
-                req.body
-            );
+            await allocationService.allocateLand({
+                ...req.body,
+                officerId:
+                    req.actor?.userId ||
+                    req.body.officerId
+        });
 
 
         res.status(201).json({

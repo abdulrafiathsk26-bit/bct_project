@@ -10,6 +10,13 @@ const {
 
 router.get("/", getAllLands);
 router.get("/:landId", getLandById);
-router.post("/", createLand);
+const actorMiddleware =
+    require("../middleware/actor.middleware");
+
+router.post(
+    "/",
+    actorMiddleware,
+    createLand
+);
 
 module.exports = router;

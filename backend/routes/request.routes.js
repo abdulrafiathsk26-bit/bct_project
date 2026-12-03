@@ -14,6 +14,7 @@ const {
     acceptRequest,
     reviewRequest,
     approveRequest,
+    recoverFinalDocument,
     rejectRequest,
 
     getLandHistory
@@ -57,10 +58,14 @@ router.post(
 );
 
 router.post(
+    "/recover-final-document",
+    recoverFinalDocument
+);
+
+router.post(
     "/reject",
     rejectRequest
 );
-
 
 // =========================================================
 // LAND HISTORY

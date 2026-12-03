@@ -1,7 +1,12 @@
 const documentService =
     require("../services/document.service");
 
-
+const {
+    verifyIPFSDocument
+} = require("../services/document.service");
+const {
+    getBlockchainDocument
+} = require("../services/blockchain.service");
 // =========================================================
 // CREATE FINAL DOCUMENT
 // =========================================================
@@ -161,10 +166,198 @@ function getDocumentById(
 
 }
 // =========================================================
+// VERIFY DOCUMENT INTEGRITY
+// =========================================================
+
+
+
+async function verifyDocumentIntegrity(req, res) {
+    const documentId = req.params.documentId;
+
+    const checks = {
+        sqliteRecordFound: false,
+        sqliteMetadataAvailable: false,
+        ipfsContentMatchesSqliteHash: false,
+        blockchainRecordFound: false,
+        blockchainExists: false,
+        blockchainDocumentIdMatches: false,
+        blockchainHashMatchesSqlite: false,
+        blockchainCidMatchesSqlite: false
+    };
+
+    try {
+        // Read the existing SQLite record.
+        const document =
+            documentService.getDocumentById(documentId);
+
+        if (!document) {
+            return res.status(404).json({
+                status: "failed",
+                verified: false,
+                documentId,
+                checks,
+                message: "Document not found in SQLite."
+            });
+        }
+
+        checks.sqliteRecordFound = true;
+
+        if (!document.sha256Hash || !document.ipfsCid) {
+            return res.status(200).json({
+                status: "failed",
+                verified: false,
+                documentId,
+                checks,
+                message:
+                    "SQLite record is missing its SHA-256 hash or IPFS CID."
+            });
+        }
+
+        checks.sqliteMetadataAvailable = true;
+
+        // Check IPFS independently.
+        let ipfsResult = null;
+        let ipfsError = null;
+
+        try {
+            ipfsResult =
+                await verifyIPFSDocument(document);
+
+            checks.ipfsContentMatchesSqliteHash =
+                ipfsResult?.verified === true;
+
+        } catch (error) {
+            ipfsError = error.message;
+        }
+
+        // Check blockchain independently, even if IPFS failed.
+        let chainDocument = null;
+        let blockchainError = null;
+
+        try {
+            chainDocument =
+                await getBlockchainDocument(documentId);
+
+            checks.blockchainRecordFound =
+                !!chainDocument;
+
+        } catch (error) {
+            blockchainError = error.message;
+        }
+
+        if (chainDocument) {
+            // Ethers Result: use named fields, with tuple fallbacks.
+            const chainValue = (name, index) => {
+                if (chainDocument[name] !== undefined) {
+                    return chainDocument[name];
+                }
+
+                return chainDocument[index];
+            };
+
+            const chainDocumentId =
+                chainValue("documentId", 0);
+
+            const chainHash =
+                chainValue("sha256Hash", 4);
+
+            const chainCid =
+                chainValue("ipfsCid", 5);
+
+            const chainExists =
+                chainValue("exists", 6);
+
+            checks.blockchainExists =
+                chainExists === true;
+
+            checks.blockchainDocumentIdMatches =
+                String(chainDocumentId || "") ===
+                String(document.documentId || documentId);
+
+            checks.blockchainHashMatchesSqlite =
+                String(chainHash || "").toLowerCase() ===
+                String(document.sha256Hash).toLowerCase();
+
+            checks.blockchainCidMatchesSqlite =
+                String(chainCid || "") ===
+                String(document.ipfsCid);
+        }
+
+        const verified =
+            checks.sqliteRecordFound &&
+            checks.sqliteMetadataAvailable &&
+            checks.ipfsContentMatchesSqliteHash &&
+            checks.blockchainRecordFound &&
+            checks.blockchainExists &&
+            checks.blockchainDocumentIdMatches &&
+            checks.blockchainHashMatchesSqlite &&
+            checks.blockchainCidMatchesSqlite;
+
+        let message;
+
+        if (verified) {
+            message =
+                "Verified: IPFS content, SQLite metadata and blockchain record all match.";
+        } else if (ipfsError && blockchainError) {
+            message =
+                `IPFS verification failed: ${ipfsError}. Blockchain verification failed: ${blockchainError}`;
+        } else if (ipfsError) {
+            message =
+                `IPFS verification failed: ${ipfsError}`;
+        } else if (blockchainError) {
+            message =
+                `Blockchain record could not be verified: ${blockchainError}`;
+        } else if (!checks.blockchainExists) {
+            message =
+                "The blockchain document record does not exist.";
+        } else if (!checks.blockchainHashMatchesSqlite) {
+            message =
+                "The blockchain SHA-256 hash does not match SQLite.";
+        } else if (!checks.blockchainCidMatchesSqlite) {
+            message =
+                "The blockchain IPFS CID does not match SQLite.";
+        } else if (!checks.ipfsContentMatchesSqliteHash) {
+            message =
+                "The retrieved IPFS content does not match the SHA-256 hash stored in SQLite.";
+        } else {
+            message =
+                "Document integrity verification failed. One or more checks did not pass.";
+        }
+
+        return res.status(200).json({
+            status: verified ? "success" : "failed",
+            verified,
+            documentId,
+            cid: document.ipfsCid,
+            sha256Hash:
+                ipfsResult?.sha256Hash || document.sha256Hash,
+            checks,
+            message
+        });
+
+    } catch (error) {
+        console.error(
+            "Document integrity verification error:",
+            error
+        );
+
+        return res.status(500).json({
+            status: "error",
+            verified: false,
+            documentId,
+            checks,
+            message:
+                error.message ||
+                "Unexpected document integrity verification error."
+        });
+    }
+}
+
+// =========================================================
 // DOWNLOAD / OPEN PDF
 // =========================================================
 
-function downloadDocument(
+async function downloadDocument(
     req,
     res
 ) {
@@ -189,22 +382,49 @@ function downloadDocument(
 
         }
 
-        const filePath =
+                const filePath =
             documentService.resolveDocumentFilePath(
                 document
             );
 
         if (!filePath) {
+            if (
+                !document.ipfsCid ||
+                !document.sha256Hash
+            ) {
+                return res.status(404).json({
+                    status: "error",
+                    message:
+                        "The local PDF is missing and no verifiable IPFS copy is available."
+                });
+            }
 
-            return res.status(404).json({
+            const verifiedDocument =
+                await verifyIPFSDocument(document);
 
-                status: "error",
+            res.setHeader(
+                "Content-Type",
+                "application/pdf"
+            );
 
-                message:
-                    "PDF file does not exist on the server."
+            res.setHeader(
+                "Content-Disposition",
+                `inline; filename="${document.documentId}.pdf"`
+            );
 
-            });
+            res.setHeader(
+                "Cache-Control",
+                "no-store"
+            );
 
+            res.setHeader(
+                "X-Document-Source",
+                "IPFS-VERIFIED"
+            );
+
+            return res.send(
+                verifiedDocument.buffer
+            );
         }
 
         const safeFileName =
@@ -361,15 +581,16 @@ function getDocumentsByRequest(
 module.exports = {
 
     createDocument,
-
+    
     createPreliminaryDocument,
-
+    
     getDocumentById,
-
+    
     getDocumentsByLand,
-
+    
     getDocumentsByRequest,
-
-    downloadDocument
-
+    
+    downloadDocument,
+    
+    verifyDocumentIntegrity
 };

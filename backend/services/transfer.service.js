@@ -11,9 +11,10 @@ const {
 const {
     proposeTransfer: proposeTransferOnBlockchain,
     acceptTransfer: acceptTransferOnBlockchain,
-    approveTransfer: approveTransferOnBlockchain
+    approveTransfer: approveTransferOnBlockchain,
+    getBlockchainTransfer,
+    getBlockchainLand
 } = require("./blockchain.service");
-
 
 // =========================================================
 // GENERATE TRANSFER ID
@@ -390,15 +391,11 @@ async function proposeTransfer(payload) {
 
     const blockchainResult =
         await proposeTransferOnBlockchain(
-
             seller.walletAddress,
-
             transferId,
-
             landId,
-
-            buyer.walletAddress
-
+            buyer.walletAddress,
+            reason || ""
         );
 
 
@@ -980,15 +977,108 @@ async function approveTransfer(payload) {
     // BLOCKCHAIN
     // -----------------------------------------
 
-    const blockchainResult =
-        await approveTransferOnBlockchain(
+        // -----------------------------------------
+    // BLOCKCHAIN APPROVAL AND VERIFICATION
+    // -----------------------------------------
 
+    const buyer = getIdentityByUserId(transfer.buyerId);
+    const seller = getIdentityByUserId(transfer.sellerId);
+
+    if (
+        !buyer ||
+        buyer.role !== "CITIZEN" ||
+        buyer.status !== "ACTIVE" ||
+        !buyer.walletAddress
+    ) {
+        const error = new Error("Active buyer identity and wallet are required.");
+        error.statusCode = 409;
+        throw error;
+    }
+
+    if (
+        !seller ||
+        seller.role !== "CITIZEN" ||
+        seller.status !== "ACTIVE" ||
+        !seller.walletAddress
+    ) {
+        const error = new Error("Active seller identity and wallet are required.");
+        error.statusCode = 409;
+        throw error;
+    }
+
+    let blockchainResult;
+
+    const existingBlockchainTransfer =
+        await getBlockchainTransfer(transferId);
+
+    if (
+        !existingBlockchainTransfer ||
+        existingBlockchainTransfer[6] !== true ||
+        String(existingBlockchainTransfer[0]) !== String(transferId) ||
+        String(existingBlockchainTransfer[1]) !== String(transfer.landId)
+    ) {
+        const error = new Error("Blockchain transfer does not match the database.");
+        error.statusCode = 409;
+        throw error;
+    }
+
+    if (Number(existingBlockchainTransfer[4]) === 3) {
+        blockchainResult = {
+            transactionHash: "ALREADY_COMPLETED_ON_BLOCKCHAIN",
+            recovered: true
+        };
+    } else if (Number(existingBlockchainTransfer[4]) === 2) {
+        blockchainResult = await approveTransferOnBlockchain(
             officer.walletAddress,
-
             transferId
-
         );
+    } else {
+        const error = new Error("Blockchain transfer is not awaiting authority approval.");
+        error.statusCode = 409;
+        throw error;
+    }
 
+    const blockchainTransfer =
+        await getBlockchainTransfer(transferId);
+
+    const blockchainLand =
+        await getBlockchainLand(transfer.landId);
+
+    if (
+        !blockchainTransfer ||
+        blockchainTransfer[6] !== true ||
+        String(blockchainTransfer[0]) !== String(transferId) ||
+        String(blockchainTransfer[1]) !== String(transfer.landId) ||
+        Number(blockchainTransfer[4]) !== 3
+    ) {
+        const error = new Error("Completed transfer could not be verified on the blockchain.");
+        error.statusCode = 409;
+        throw error;
+    }
+
+    if (
+        String(blockchainTransfer[2]).toLowerCase() !==
+            seller.walletAddress.toLowerCase() ||
+        String(blockchainTransfer[3]).toLowerCase() !==
+            buyer.walletAddress.toLowerCase()
+    ) {
+        const error = new Error("Blockchain seller or buyer does not match the database.");
+        error.statusCode = 409;
+        throw error;
+    }
+
+    if (
+        !blockchainLand ||
+        blockchainLand[10] !== true ||
+        String(blockchainLand[0]) !== String(transfer.landId) ||
+        String(blockchainLand[8]).toLowerCase() !==
+            buyer.walletAddress.toLowerCase() ||
+        Number(blockchainLand[9]) !== 2
+    ) {
+        const error = new Error("Blockchain land ownership or status verification failed.");
+        error.statusCode = 409;
+        throw error;
+    }
 
     // -----------------------------------------
     // SQLITE TRANSACTION

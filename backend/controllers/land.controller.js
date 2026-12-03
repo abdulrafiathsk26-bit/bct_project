@@ -1,5 +1,7 @@
 const landService =
     require("../services/land.service");
+const gisService =
+    require("../services/gis.service");
 
 
 // =========================================================
@@ -10,10 +12,46 @@ async function createLand(req, res) {
 
     try {
 
-        const result =
-            await landService.createLand(
-                req.body
-            );
+        const actor = req.actor;
+        if (!actor || actor.role !== "LAND_ADMIN_OFFICER") {
+            const error = new Error("Only an authenticated Land Administration Officer can register a parcel.");
+            error.statusCode = 403;
+            throw error;
+        }
+
+        // Validate geometry server-side; never trust browser-calculated area,
+        // centroid, region, or zone ownership.
+        const spatial = gisService.validateParcel(actor, {
+            zoneId: req.body.zoneId,
+            geojson: req.body.geojson,
+            landType: req.body.landType,
+            landUseType: req.body.landUseType
+        });
+
+        const zoneRows = gisService.getZones(actor);
+        const selectedZone = zoneRows.find(zone => zone.zoneId === spatial.zoneId);
+        if (!selectedZone) {
+            const error = new Error("Selected GIS zone is not available to this officer.");
+            error.statusCode = 403;
+            throw error;
+        }
+
+        const result = await landService.createLand({
+            ...req.body,
+            parcelArea: Math.max(1, Math.round(spatial.calculatedArea)),
+            areaUnit: "SQ_M",
+            location: req.body.location || `${selectedZone.zoneName}, ${spatial.regionId}`,
+            latitude: spatial.latitude,
+            longitude: spatial.longitude,
+            regionId: spatial.regionId,
+            zone: selectedZone.zoneName,
+            zoneId: spatial.zoneId,
+            geojson: JSON.stringify(spatial.geojson),
+            geometryHash: spatial.geometryHash,
+            geometryVersion: spatial.geometryVersion,
+            geometryReference: spatial.geometryHash,
+            createdBy: actor.userId
+        });
 
         res.status(201).json({
 

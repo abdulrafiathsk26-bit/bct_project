@@ -4,6 +4,8 @@ const express =
 const router =
     express.Router();
 
+const actorMiddleware = require("../middleware/actor.middleware");
+
 const {
 
     proposeTransfer,
@@ -23,6 +25,9 @@ const {
 } =
     require("../controllers/transfer.controller");
 
+
+// All transfer endpoints require a verified bearer session.
+router.use(actorMiddleware);
 
 // =========================================================
 // CREATE TRANSFER

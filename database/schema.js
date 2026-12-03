@@ -347,4 +347,4 @@ db.exec(`
     );
 `);
 
-console.log("SQLite V2 database schema initialized successfully.");
+console.log("SQLite database schema initialized successfully.");

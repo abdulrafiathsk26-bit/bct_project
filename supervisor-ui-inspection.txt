@@ -1,0 +1,1305 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261203011836
+Username: LAPTOP-M26U5RTQ\Rafiath's A15
+RunAs User: LAPTOP-M26U5RTQ\Rafiath's A15
+Configuration Name: 
+Machine: LAPTOP-M26U5RTQ (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\Rafiath's A15\AppData\Local\Programs\Microsoft VS Code\661626d0e7\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 6240
+PSVersion: 5.1.26100.9818
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+BuildVersion: 10.0.26100.9818
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+Transcript started, output file is .\supervisor-ui-inspection.txt
+
+========== APP HELPERS / API / HTML ESCAPING ==========
+/* =========================================================
+   BLOCKCHAIN LAND RECORD MANAGEMENT SYSTEM
+   FRONTEND V2
+   ========================================================= */
+
+
+/* =========================================================
+   BLOCKCHAIN LAND RECORD MANAGEMENT SYSTEM
+   FRONTEND V2
+   ========================================================= */
+
+const API_BASE = (() => {
+
+    // The frontend must be served over HTTP/HTTPS.
+    if (
+        window.location.protocol !== "http:" &&
+        window.location.protocol !== "https:"
+    ) {
+        return null;
+    }
+
+    // Frontend served directly by the backend.
+    if (window.location.port === "3000") {
+        return `${window.location.origin}/api`;
+    }
+
+    // Frontend served by Live Server or another HTTP server.
+    // Backend is expected on port 3000 of the same machine.
+    return (
+        `${window.location.protocol}//` +
+        `${window.location.hostname}:3000/api`
+    );
+
+})();
+
+
+let walletAddress = null;
+let identity = null;
+let authToken = null;
+let blockchainStatus = null;
+let citizens = [];
+let currentRequests = [];
+let currentLands = [];
+
+
+/* =========================================================
+   BASIC HELPERS
+   ========================================================= */
+
+const $ = (id) => document.getElementById(id);
+
+
+function escapeHtml(value) {
+
+    if (value === null || value === undefined) {
+        return "-";
+    }
+
+    return String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+}
+
+
+function formatDate(value) {
+
+    if (!value) {
+        return "-";
+    }
+
+    try {
+        return new Date(value).toLocaleString();
+    } catch {
+        return value;
+    }
+}
+
+
+function hide(id) {
+
+    $(id)?.classList.add("hidden");
+}
+
+
+function show(id) {
+
+    $(id)?.classList.remove("hidden");
+}
+
+
+function roleLabel(role) {
+
+    const labels = {
+
+        PUBLIC:
+            "Public",
+
+        CITIZEN:
+            "Citizen",
+
+        LAND_ADMIN_OFFICER:
+            "Land Administration Officer",
+
+        SUPERVISORY_AUTHORITY:
+            "Supervisory Authority"
+    };
+
+    return labels[role] || role || "Public";
+}
+
+/* =========================================================
+   ROLE-BASED NAVIGATION
+   ========================================================= */
+
+function configureNavigation() {
+
+========== COMPLETE NAVIGATION ==========
+function configureNavigation() {
+
+    const navigation =
+        $("mainNavigation");
+
+    if (!navigation) {
+        return;
+    }
+
+
+    const buttons =
+        navigation.querySelectorAll(
+            ".nav-btn"
+        );
+
+
+    /* -----------------------------------------
+       PUBLIC
+       ----------------------------------------- */
+
+    if (!identity) {
+
+        navigation.classList.add(
+            "hidden"
+        );
+
+        return;
+    }
+
+
+    navigation.classList.remove(
+        "hidden"
+    );
+
+
+    let labels = {};
+
+
+    /* -----------------------------------------
+       CITIZEN
+       ----------------------------------------- */
+
+    if (
+        identity.role ===
+        "CITIZEN"
+    ) {
+
+        labels = {
+
+            dashboard:
+                "Dashboard",
+
+            lands:
+                "My Land",
+
+            requests:
+                "My Requests",
+
+            documents:
+                "My Documents",
+
+            history:
+                "Land History",
+
+            audit:
+                null
+        };
+    }
+
+
+    /* -----------------------------------------
+       LAND ADMINISTRATION OFFICER
+       ----------------------------------------- */
+
+    else if (
+        identity.role ===
+        "LAND_ADMIN_OFFICER"
+    ) {
+
+        labels = {
+
+            dashboard:
+                "Dashboard",
+
+            lands:
+                "Regional Registry",
+
+            requests:
+                "Review Requests",
+
+            documents:
+                "Registry Documents",
+
+            history:
+                "Regional History",
+
+            audit:
+                "Regional Audit"
+        };
+    }
+
+
+    /* -----------------------------------------
+       SUPERVISORY AUTHORITY
+       ----------------------------------------- */
+
+    else if (
+        identity.role ===
+        "SUPERVISORY_AUTHORITY"
+    ) {
+
+        labels = {
+
+            dashboard:
+                "Dashboard",
+
+            lands:
+                "Land Registry",
+
+            requests:
+                "Transactions",
+
+            documents:
+                "Documents",
+
+            history:
+                "Land History",
+
+            audit:
+                "System Audit"
+        };
+    }
+
+
+
+========== ROLE DASHBOARD ==========
+
+        <div class="stat">
+
+            <span>
+                Blockchain
+            </span>
+
+            <strong>
+                ${
+                    blockchainStatus
+                        ? "Online"
+                        : "Offline"
+                }
+            </strong>
+
+            <small>
+                Local Ganache network
+            </small>
+
+        </div>
+
+    `;
+}
+
+
+/* =========================================================
+   ROLE DASHBOARD
+   ========================================================= */
+
+function renderRoleDashboard(
+    lands,
+    requests
+) {
+
+    let cards = [];
+
+
+    /* -----------------------------------------
+       CITIZEN
+       ----------------------------------------- */
+
+    if (
+        identity.role ===
+        "CITIZEN"
+    ) {
+
+        cards = [
+
+            {
+                title:
+                    "My Land",
+
+                value:
+                    `${lands.length} record(s)`,
+
+                description:
+                    "View land currently registered to your account.",
+
+                action:
+                    "showPage('lands')"
+            },
+
+
+            {
+                title:
+                    "Requests",
+
+                value:
+                    `${requests.length} request(s)`,
+
+                description:
+                    "Create transfers and monitor land modifications.",
+
+                action:
+                    "showPage('requests')"
+            },
+
+
+            {
+                title:
+                    "Documents",
+
+                value:
+                    "Registered records",
+
+                description:
+                    "View preliminary and final system documents.",
+
+                action:
+                    "showPage('documents')"
+            }
+
+        ];
+    }
+
+
+    /* -----------------------------------------
+       LAND ADMINISTRATION OFFICER
+       ----------------------------------------- */
+
+    else if (
+        identity.role ===
+        "LAND_ADMIN_OFFICER"
+    ) {
+
+        const reviewCount =
+            requests.filter(
+                request =>
+                    request.status ===
+                    "PENDING_AUTHORITY_REVIEW"
+            ).length;
+
+
+        cards = [
+
+            {
+                title:
+                    "Regional Registry",
+
+                value:
+                    `${lands.length} parcel(s)`,
+
+                description:
+                    `Land records within ${regionLabel(identity.regionId)}.`,
+
+                action:
+                    "showPage('lands')"
+            },
+
+
+            {
+                title:
+                    "Pending Review",
+
+                value:
+                    `${reviewCount} request(s)`,
+
+========== AUDIT LOADER ==========
+
+> function escapeHtml(value) {
+
+      if (value === null || value === undefined) {
+          return "-";
+      }
+
+      return String(value)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#039;");
+  }
+
+
+  function formatDate(value) {
+
+      if (!value) {
+          return "-";
+      }
+
+      try {
+          return new Date(value).toLocaleString();
+      } catch {
+          return value;
+      }
+  }
+
+
+  function hide(id) {
+
+      $(id)?.classList.add("hidden");
+  }
+
+
+  function show(id) {
+
+      $(id)?.classList.remove("hidden");
+  }
+
+
+  function roleLabel(role) {
+
+      const labels = {
+
+          PUBLIC:
+              "Public",
+
+          CITIZEN:
+              "Citizen",
+
+          LAND_ADMIN_OFFICER:
+              "Land Administration Officer",
+
+          SUPERVISORY_AUTHORITY:
+              "Supervisory Authority"
+> function extractArray(result) {
+
+      if (Array.isArray(result)) {
+          return result;
+      }
+
+      if (Array.isArray(result?.data)) {
+          return result.data;
+      }
+
+      if (Array.isArray(result?.lands)) {
+          return result.lands;
+      }
+
+      if (Array.isArray(result?.requests)) {
+          return result.requests;
+      }
+
+      if (Array.isArray(result?.documents)) {
+          return result.documents;
+      }
+
+      if (Array.isArray(result?.events)) {
+          return result.events;
+      }
+
+      if (Array.isArray(result?.audit)) {
+          return result.audit;
+      }
+
+      return [];
+  }
+
+
+  /* =========================================================
+     NOTIFICATIONS
+     ========================================================= */
+
+> function notify(message, type = "info") {
+
+      const notification =
+          $("notification");
+
+      if (!notification) {
+          return;
+      }
+
+      notification.textContent =
+          message;
+
+      notification.className =
+          `notification ${type}`;
+
+      notification.classList.remove(
+          "hidden"
+      );
+
+      clearTimeout(
+          window.notificationTimer
+      );
+
+      window.notificationTimer =
+          setTimeout(
+              () => {
+                  notification.classList.add(
+                      "hidden"
+                  );
+              },
+              5000
+          );
+  }
+
+
+  /* =========================================================
+     API
+     ========================================================= */
+
+
+  async function api(
+      path,
+      options = {}
+  ) {
+
+      // STOP if API_BASE could not be initialized.
+      if (!API_BASE) {
+          throw new Error(
+              "Open the frontend through Live Server or the backend HTTP server."
+          );
+      }
+
+      // SEND REQUEST TO BACKEND
+      const response =
+          await fetch(
+              `${API_BASE}${path}`,
+> async function loadAudit() {
+
+      if (!identity) {
+          return;
+      }
+
+
+      /*
+       * Only officers and supervisors can access
+       * the administrative audit trail.
+       */
+
+      if (
+          identity.role !==
+              "LAND_ADMIN_OFFICER" &&
+
+          identity.role !==
+              "SUPERVISORY_AUTHORITY"
+      ) {
+
+          const container =
+              $("auditResults");
+
+          if (container) {
+
+              container.innerHTML = `
+
+                  <div class="empty">
+
+                      <h3>
+                          Audit access restricted
+                      </h3>
+
+                      <p>
+                          Your role does not have access
+                          to the administrative audit trail.
+                      </p>
+
+                  </div>
+
+              `;
+          }
+
+          return;
+      }
+
+
+      try {
+
+          /*
+           * ---------------------------------------------------------
+           * ALWAYS FETCH FRESH DATA
+           * ---------------------------------------------------------
+           *
+           * Audit events  -> detailed audit trail
+           * Lands         -> registered land count
+
+========== APP EVENT HANDLERS / INITIALIZATION ==========
+
+    updateSessionUI();
+
+
+    renderPublicDashboard();
+
+
+    showPage("dashboard");
+
+
+    notify(
+        "Application session logged out.",
+        "info"
+    );
+}
+
+
+/* =========================================================
+   APPLICATION INITIALIZATION
+   ========================================================= */
+
+async function initializeApplication() {
+
+    if (!identity) {
+
+        renderPublicDashboard();
+
+        return;
+    }
+
+
+    configureRoleActions();
+
+
+    configureRequestForm();
+
+
+    await Promise.allSettled([
+
+        loadDashboard(),
+
+        loadRequests(),
+
+        loadDocuments(),
+
+        loadAudit()
+
+    ]);
+
+
+    showPage("dashboard");
+}
+
+
+/* =========================================================
+   PAGE NAVIGATION
+   ========================================================= */
+
+function showPage(page) {
+
+    /*
+     * Public users are allowed to use only
+     * the public dashboard and land search.
+     */
+
+    if (
+        !identity &&
+        page !== "dashboard" &&
+        page !== "lands"
+    ) {
+
+        page = "dashboard";
+    }
+
+
+    document
+        .querySelectorAll(".page")
+        .forEach(
+            section => {
+                section.classList.add(
+                    "hidden"
+                );
+            }
+        );
+
+
+    const target =
+        $(`page-${page}`);
+
+
+    if (target) {
+
+        target.classList.remove(
+            "hidden"
+        );
+    }
+
+
+    document
+        .querySelectorAll(".nav-btn")
+        .forEach(
+                            </button>
+
+                        </article>
+
+                    `
+                    )
+                    .join("")
+            }
+
+        </div>
+
+    `;
+}
+
+
+/* =========================================================
+   ROLE ACTIONS
+   ========================================================= */
+
+function configureRoleActions() {
+
+    const actions =
+        $("landActions");
+
+    if (!actions) {
+        return;
+    }
+
+    if (
+        identity?.role ===
+        "LAND_ADMIN_OFFICER"
+    ) {
+
+        actions.innerHTML = `
+
+            <div class="panel-heading">
+
+                <div>
+
+                    <span class="eyebrow">
+                        OFFICER OPERATIONS
+                    </span>
+
+                    <h3>
+                        Regional Land Administration
+                    </h3>
+
+                    <p>
+                        Register new parcels or allocate
+                        available government land.
+                    </p>
+
+                </div>
+
+            </div>
+
+            <div class="actions">
+
+                <button
+                    id="registerLandButton"
+                    type="button"
+                    class="btn primary"
+                    onclick="openRegister()"
+                >
+                    Register New Land
+                </button>
+
+                <button
+                    id="allocationButton"
+                    type="button"
+                    class="btn secondary"
+                    onclick="openAllocation()"
+                >
+                    Allocate Government Land
+                </button>
+
+            </div>
+        `;
+
+        return;
+    }
+
+    actions.innerHTML = "";
+}
+
+/* =========================================================
+
+========== HTML PAGE STRUCTURE ==========
+
+========== CSS COMPONENTS ==========
+> .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+
+      min-height: 34px;
+> .badge::before {
+      content: "";
+
+      width: 7px;
+      height: 7px;
+
+> .badge.online {
+      background: var(--success-soft);
+      color: var(--success);
+      border: 1px solid #c5e7d0;
+  }
+
+> .badge.offline {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border: 1px solid #f1caca;
+  }
+
+> .btn {
+      border: 1px solid transparent;
+
+      min-height: 40px;
+
+      padding: 9px 16px;
+> .btn:hover {
+      transform: translateY(-1px);
+  }
+
+> .btn:active {
+      transform: translateY(0);
+  }
+
+> .btn.primary {
+      background:
+          linear-gradient(
+              135deg,
+              var(--primary),
+              var(--primary-dark)
+> .btn.primary:hover {
+      box-shadow:
+          0 8px 20px rgba(23, 105, 170, 0.25);
+  }
+
+> .btn.secondary {
+      background: white;
+
+      color: var(--primary-dark);
+
+      border-color: var(--border);
+> .btn.secondary:hover {
+      background: var(--primary-soft);
+      border-color: #c8dce9;
+  }
+
+> .btn.large {
+      min-height: 46px;
+      padding: 11px 20px;
+      font-size: 14px;
+  }
+
+> .hero .btn.primary {
+      background: white;
+      color: var(--primary-dark);
+  }
+
+> .hero .btn.secondary {
+      background: rgba(255, 255, 255, 0.1);
+      color: white;
+      border-color: rgba(255, 255, 255, 0.3);
+  }
+
+> .hero .btn.secondary:hover {
+      background: rgba(255, 255, 255, 0.18);
+  }
+
+
+  /* ============================================================
+> .page {
+      animation: pageEnter 0.22s ease;
+  }
+
+  @keyframes pageEnter {
+      from {
+> .page-heading {
+      display: flex;
+
+      align-items: flex-start;
+      justify-content: space-between;
+
+> .page-heading h2 {
+      margin-top: 5px;
+
+      color: var(--primary-dark);
+
+      font-size: 28px;
+> .page-heading p {
+      margin-top: 6px;
+
+      color: var(--text-soft);
+
+      font-size: 14px;
+> .stats-grid {
+      display: grid;
+
+      grid-template-columns:
+          repeat(4, minmax(0, 1fr));
+
+> .content-stack {
+      display: flex;
+
+      flex-direction: column;
+
+      gap: 16px;
+> .panel,
+  .quick,
+> .empty,
+  .request-card,
+  .document-card,
+  .audit-card {
+      background: white;
+
+> .panel h3,
+  .quick h3,
+> .empty h3 {
+      color: var(--primary-dark);
+
+      font-size: 18px;
+  }
+
+> .panel p,
+  .quick p,
+> .empty p {
+      color: var(--text-soft);
+
+      font-size: 14px;
+
+      line-height: 1.65;
+> .panel {
+      padding: 22px;
+
+      margin-bottom: 16px;
+  }
+
+> .panel-heading {
+      display: flex;
+
+      align-items: flex-start;
+      justify-content: space-between;
+
+> .panel-heading h3 {
+      margin-top: 4px;
+  }
+
+> .panel-heading p {
+      margin-top: 4px;
+  }
+
+
+  /* ============================================================
+> .form-grid {
+      display: grid;
+
+      grid-template-columns:
+          repeat(2, minmax(0, 1fr));
+
+> .field {
+      display: flex;
+
+      flex-direction: column;
+
+      gap: 7px;
+> .field-wide {
+      grid-column: 1 / -1;
+  }
+
+  label {
+      color: var(--text-soft);
+> .status-line {
+      display: inline-flex;
+
+      padding: 9px 13px;
+
+      border-radius: 8px;
+> .empty {
+      padding: 40px 25px;
+
+      text-align: center;
+
+      border-style: dashed;
+> .empty p {
+      margin-top: 7px;
+  }
+
+
+  /* ============================================================
+> .status,
+> .status-badge {
+      display: inline-flex;
+
+      align-items: center;
+
+      padding: 5px 10px;
+> .status-badge.online {
+      background: var(--success-soft);
+      color: var(--success);
+      border: 1px solid #c5e7d0;
+  }
+
+>     .stats-grid {
+          grid-template-columns:
+              repeat(2, minmax(0, 1fr));
+      }
+
+      .quick-grid {
+>     .hero-actions .btn {
+          flex: 1;
+      }
+
+      .navigation {
+          margin-bottom: 22px;
+>     .page-heading {
+          flex-direction: column;
+      }
+
+>     .stats-grid,
+      .quick-grid,
+>     .form-grid,
+      .detail-grid {
+          grid-template-columns: 1fr;
+      }
+
+>     .field-wide {
+          grid-column: auto;
+      }
+
+      .search-row,
+      .filter-row {
+>     .hero-actions .btn {
+          width: 100%;
+      }
+
+>     .panel,
+      .card,
+      .quick,
+      .land-card,
+      .request-card,
+      .document-card,
+> #page-lands .panel:first-of-type {
+      border-left: 4px solid var(--primary);
+  }
+
+  #page-lands .search-help {
+      margin-top: 10px;
+> #page-history .panel {
+      border-left: 4px solid var(--land);
+  }
+
+
+  /* ============================================================
+> .field-invalid {
+      border: 1px solid #dc2626 !important;
+      outline: none !important;
+  }
+
+> .field-error {
+      display: block;
+      color: #dc2626;
+      font-size: 12px;
+      margin-top: 5px;
+  }
+> .field-error.hidden {
+      display: none;
+  }
+  /* Land registration field validation */
+
+> .field-invalid {
+      border: 1px solid #dc2626 !important;
+      outline: none !important;
+  }
+
+> .field-error {
+      display: block;
+      color: #dc2626;
+      font-size: 12px;
+      margin-top: 5px;
+  }
+> .field-error.hidden {
+      display: none;
+  }
+  /* ============================================================
+     GIS LAND REGISTRATION
+     ============================================================ */
+> .gis-registration-section .panel-heading {
+      margin-bottom: 15px;
+  }
+
+  #registerZoneId {
+      max-width: 520px;
+
+========== CSS END ==========
+}
+
+
+.audit-request-box span {
+    display: block;
+
+    font-size: 9px;
+
+    font-weight: 700;
+
+    letter-spacing: 0.06em;
+
+    color: #64748b;
+
+    white-space: nowrap;
+}
+
+
+.audit-request-box strong {
+    display: block;
+
+    margin-top: 8px;
+
+    font-size: 24px;
+
+    line-height: 1;
+
+    font-weight: 800;
+
+    color: #0f172a;
+}
+
+
+/* Officer: only 3 lifecycle boxes */
+
+@media (min-width: 900px) {
+
+    .audit-request-summary
+    .audit-request-actions {
+
+        max-width: 560px;
+
+    }
+
+}
+
+
+/* Smaller screens */
+
+@media (max-width: 900px) {
+
+    .audit-request-actions {
+
+        grid-template-columns:
+            repeat(3, minmax(0, 1fr));
+
+    }
+
+}
+
+
+@media (max-width: 600px) {
+
+    .audit-request-actions {
+
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+
+    }
+
+}
+
+/* Field-level validation feedback */
+.field-invalid {
+    border: 1px solid #dc2626 !important;
+    outline: none !important;
+}
+
+.field-error {
+    display: block;
+    color: #dc2626;
+    font-size: 12px;
+    margin-top: 5px;
+}
+
+.field-error.hidden {
+    display: none;
+}
+/* Land registration field validation */
+
+.field-invalid {
+    border: 1px solid #dc2626 !important;
+    outline: none !important;
+}
+
+.field-error {
+    display: block;
+    color: #dc2626;
+    font-size: 12px;
+    margin-top: 5px;
+}
+
+.field-error.hidden {
+    display: none;
+}
+/* ============================================================
+   GIS LAND REGISTRATION
+   ============================================================ */
+
+.gis-registration-section {
+    margin: 24px 0;
+    padding: 20px;
+    background: #f8fbfd;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+.gis-registration-section .panel-heading {
+    margin-bottom: 15px;
+}
+
+#registerZoneId {
+    max-width: 520px;
+}
+
+.parcel-map {
+    width: 100%;
+    height: 480px;
+    margin-top: 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    z-index: 1;
+}
+
+.gis-map-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.gis-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+}
+
+.gis-summary > div {
+    padding: 13px;
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+}
+
+.gis-summary span {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.gis-summary strong {
+    display: block;
+    margin-top: 5px;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+}
+
+@media (max-width: 600px) {
+    .parcel-map {
+        height: 350px;
+    }
+
+    .gis-summary {
+        grid-template-columns: 1fr;
+    }
+}
+**********************
+Windows PowerShell transcript end
+End time: 20261203011836
+**********************

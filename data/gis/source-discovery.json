@@ -1,0 +1,52 @@
+{
+  "generatedAt": "2026-12-03T13:40:53.587Z",
+  "wfsCapabilitiesUrl": "https://apsac.ap.gov.in/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+  "wfsFeatureTypeCount": 14,
+  "districtCandidates": [
+    {
+      "name": "topp:tasmania_state_boundaries",
+      "title": "Tasmania state boundaries",
+      "abstract": "Tasmania state boundaries"
+    }
+  ],
+  "wmsCatalogueUrl": "https://apsac.ap.gov.in/?page_id=6966",
+  "wmsWorkspacesToInspect": [
+    {
+      "workspace": "Andhra-DistrictBnd",
+      "capabilitiesUrl": "https://apsac.ap.gov.in/geoserver/Andhra-DistrictBnd/wms?service=WMS&request=GetCapabilities"
+    },
+    {
+      "workspace": "Andhra-RoadNetwork",
+      "capabilitiesUrl": "https://apsac.ap.gov.in/geoserver/Andhra-RoadNetwork/wms?service=WMS&request=GetCapabilities"
+    },
+    {
+      "workspace": "Andhra-NationalHighway",
+      "capabilitiesUrl": "https://apsac.ap.gov.in/geoserver/Andhra-NationalHighway/wms?service=WMS&request=GetCapabilities"
+    },
+    {
+      "workspace": "Andhra-StateHighway",
+      "capabilitiesUrl": "https://apsac.ap.gov.in/geoserver/Andhra-StateHighway/wms?service=WMS&request=GetCapabilities"
+    },
+    {
+      "workspace": "Andhra-MajorRiver",
+      "capabilitiesUrl": "https://apsac.ap.gov.in/geoserver/Andhra-MajorRiver/wms?service=WMS&request=GetCapabilities"
+    },
+    {
+      "workspace": "Andhra-River",
+      "capabilitiesUrl": "https://apsac.ap.gov.in/geoserver/Andhra-River/wms?service=WMS&request=GetCapabilities"
+    },
+    {
+      "workspace": "Andhra-Reservoirs",
+      "capabilitiesUrl": "https://apsac.ap.gov.in/geoserver/Andhra-Reservoirs/wms?service=WMS&request=GetCapabilities"
+    },
+    {
+      "workspace": "Andhra-Tank",
+      "capabilitiesUrl": "https://apsac.ap.gov.in/geoserver/Andhra-Tank/wms?service=WMS&request=GetCapabilities"
+    },
+    {
+      "workspace": "Andhra-InlandWaterways",
+      "capabilitiesUrl": "https://apsac.ap.gov.in/geoserver/Andhra-InlandWaterways/wms?service=WMS&request=GetCapabilities"
+    }
+  ],
+  "nextStep": "Review the candidate layer names and choose the district-boundary FeatureType with --layer. Do not guess a layer name."
+}

@@ -8,3 +8,4 @@ database/*.sqlite3
 
 ipfs/data/
 *.log
+database/*.backup-*

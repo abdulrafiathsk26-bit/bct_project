@@ -278,6 +278,7 @@ function getZoneRow(zoneId) {
             status,
             geojson,
             max_zone_area_sqm AS maxZoneAreaSqm,
+            min_parcel_area_sqm AS minParcelAreaSqm,
             max_parcel_area_sqm AS maxParcelAreaSqm,
             geometry_hash AS geometryHash,
             geometry_version AS geometryVersion,
@@ -395,17 +396,22 @@ function createZone(actor, payload = {}) {
     // -----------------------------------------
 
     const maxZoneAreaSqm = Number(payload.maxZoneAreaSqm);
+    const minParcelAreaSqm = Number(payload.minParcelAreaSqm);
     const maxParcelAreaSqm = Number(payload.maxParcelAreaSqm);
 
     if (
         !Number.isFinite(maxZoneAreaSqm) ||
+        !Number.isFinite(minParcelAreaSqm) ||
         !Number.isFinite(maxParcelAreaSqm) ||
         maxZoneAreaSqm <= 0 ||
+        minParcelAreaSqm <= 0 ||
         maxParcelAreaSqm <= 0
     ) {
-        fail("Both maximum zone area and maximum parcel area must be positive.");
+        fail("Zone maximum, parcel minimum and parcel maximum areas must be positive.");
     }
-
+    if (minParcelAreaSqm > maxParcelAreaSqm) {
+        fail("Minimum parcel area cannot exceed maximum parcel area.");
+    }
     if (maxParcelAreaSqm > maxZoneAreaSqm) {
         fail("Maximum parcel area cannot exceed maximum zone area.");
     }
@@ -427,6 +433,10 @@ function createZone(actor, payload = {}) {
         calculatedZoneArea <= 0
     ) {
         fail("Zone boundary has an invalid area.");
+    }
+
+    if (minParcelAreaSqm > calculatedZoneArea) {
+        fail("Minimum parcel area cannot exceed the actual drawn zone area.");
     }
 
     // Enforce configured maximum zone area.
@@ -464,6 +474,7 @@ function createZone(actor, payload = {}) {
             status,
             geojson,
             max_zone_area_sqm,
+            min_parcel_area_sqm,
             max_parcel_area_sqm,
             geometry_hash,
             geometry_version,
@@ -474,7 +485,7 @@ function createZone(actor, payload = {}) {
         )
         VALUES (
             ?, ?, ?, ?, ?, 'ACTIVE', ?,
-            ?, ?, ?, 1, ?, ?, ?, ?
+            ?, ?, ?, ?, 1, ?, ?, ?, ?
         )
     `).run(
         zoneId,
@@ -484,6 +495,7 @@ function createZone(actor, payload = {}) {
         leasePolicy,
         JSON.stringify(polygon.geometry),
         maxZoneAreaSqm,
+        minParcelAreaSqm,
         maxParcelAreaSqm,
         hash,
         actor.userId,
@@ -517,6 +529,7 @@ function createZone(actor, payload = {}) {
             allowedLandType,
             leasePolicy,
             maxZoneAreaSqm,
+            minParcelAreaSqm,
             maxParcelAreaSqm,
             calculatedZoneArea,
             geometryHash: hash
@@ -580,6 +593,7 @@ function getZones(actor) {
         geojson: JSON.parse(row.geojson),
         actualAreaSqm: turf.area(parseGeoJSON(row.geojson, "Stored zone geometry")),
         maxZoneAreaSqm: Number(row.max_zone_area_sqm || 0),
+        minParcelAreaSqm: Number(row.min_parcel_area_sqm || 0),
         maxParcelAreaSqm: Number(row.max_parcel_area_sqm || 0),
         geometryHash: row.geometry_hash,
         geometryVersion: row.geometry_version,
@@ -633,12 +647,24 @@ function updateZone(actor, zoneId, payload = {}) {
     const maxZoneAreaSqm = payload.maxZoneAreaSqm === undefined
         ? Number(zone.maxZoneAreaSqm || 0)
         : Number(payload.maxZoneAreaSqm);
+    const minParcelAreaSqm = payload.minParcelAreaSqm === undefined
+        ? Number(zone.minParcelAreaSqm || 0)
+        : Number(payload.minParcelAreaSqm);
     const maxParcelAreaSqm = payload.maxParcelAreaSqm === undefined
         ? Number(zone.maxParcelAreaSqm || 0)
         : Number(payload.maxParcelAreaSqm);
-    if (!Number.isFinite(maxZoneAreaSqm) || !Number.isFinite(maxParcelAreaSqm) ||
-        maxZoneAreaSqm <= 0 || maxParcelAreaSqm <= 0) {
-        fail("Both maximum zone area and maximum parcel area must be positive.");
+    if (
+        !Number.isFinite(maxZoneAreaSqm) ||
+        !Number.isFinite(minParcelAreaSqm) ||
+        !Number.isFinite(maxParcelAreaSqm) ||
+        maxZoneAreaSqm <= 0 ||
+        minParcelAreaSqm < 0 ||
+        maxParcelAreaSqm <= 0
+    ) {
+        fail("Zone maximum and parcel limits must be valid; minimum may be zero for legacy zones.");
+    }
+    if (minParcelAreaSqm > maxParcelAreaSqm) {
+        fail("Minimum parcel area cannot exceed maximum parcel area.");
     }
     if (maxParcelAreaSqm > maxZoneAreaSqm) {
         fail("Maximum parcel area cannot exceed maximum zone area.");
@@ -667,6 +693,10 @@ function updateZone(actor, zoneId, payload = {}) {
         updatedZoneAreaSqm <= 0
     ) {
         fail("Updated zone boundary has an invalid area.");
+    }
+
+    if (minParcelAreaSqm > updatedZoneAreaSqm) {
+        fail("Minimum parcel area cannot exceed the actual zone area.");
     }
 
     // Enforce the proposed maximum for this zone.
@@ -712,9 +742,16 @@ function updateZone(actor, zoneId, payload = {}) {
                 409
             );
         }
-        if (turf.area(parcelPolygon) > maxParcelAreaSqm) {
+        const existingParcelAreaSqm = turf.area(parcelPolygon);
+        if (existingParcelAreaSqm > maxParcelAreaSqm) {
             fail(
                 `Maximum parcel area cannot be reduced below the area of existing parcel ${parcel.land_id}.`,
+                409
+            );
+        }
+        if (minParcelAreaSqm > 0 && existingParcelAreaSqm < minParcelAreaSqm) {
+            fail(
+                `Minimum parcel area cannot be increased above the area of existing parcel ${parcel.land_id}.`,
                 409
             );
         }
@@ -756,6 +793,7 @@ function updateZone(actor, zoneId, payload = {}) {
                 allowed_land_type = ?,
                 lease_policy = ?,
                 max_zone_area_sqm = ?,
+                min_parcel_area_sqm = ?,
                 max_parcel_area_sqm = ?,
                 geojson = ?,
                 geometry_hash = ?,
@@ -768,6 +806,7 @@ function updateZone(actor, zoneId, payload = {}) {
             allowedLandType,
             leasePolicy,
             maxZoneAreaSqm,
+            minParcelAreaSqm,
             maxParcelAreaSqm,
             JSON.stringify(proposedPolygon.geometry),
             hash,
@@ -800,6 +839,7 @@ function updateZone(actor, zoneId, payload = {}) {
                 allowedLandType,
                 leasePolicy,
                 maxZoneAreaSqm,
+                minParcelAreaSqm,
                 maxParcelAreaSqm,
                 actualAreaSqm: updatedZoneAreaSqm
             }),
@@ -979,14 +1019,17 @@ function validateParcel(actor, payload = {}) {
         fail("Parcel area is invalid.");
     }
 
-    const maxParcelAreaSqm = Number(
-        zone.maxParcelAreaSqm || 0
-    );
+    const minParcelAreaSqm = Number(zone.minParcelAreaSqm || 0);
+    const maxParcelAreaSqm = Number(zone.maxParcelAreaSqm || 0);
 
-    if (
-        maxParcelAreaSqm > 0 &&
-        calculatedArea > maxParcelAreaSqm
-    ) {
+    if (minParcelAreaSqm > 0 && calculatedArea < minParcelAreaSqm) {
+        fail(
+            "Parcel is smaller than the minimum parcel area configured for this GIS zone.",
+            409
+        );
+    }
+
+    if (maxParcelAreaSqm > 0 && calculatedArea > maxParcelAreaSqm) {
         fail(
             "Parcel exceeds the maximum parcel area configured for this GIS zone.",
             409

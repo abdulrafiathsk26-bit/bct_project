@@ -2982,7 +2982,7 @@ function populateParcelZoneSelect(zones) {
     const current = select.value;
     const allowed = zones.filter(z => z.status === "ACTIVE");
     select.innerHTML = '<option value="">Select an available zone</option>' +
-        allowed.map(z => `<option value="${escapeHtml(z.zoneId)}" data-name="${escapeHtml(z.zoneName)}" data-region="${escapeHtml(z.regionId)}" data-land-type="${escapeHtml(z.allowedLandType)}">${escapeHtml(z.zoneName)} Â· ${escapeHtml(regionLabel(z.regionId))} Â· ${escapeHtml(z.allowedLandType)}</option>`).join("");
+        allowed.map(z => `<option value="${escapeHtml(z.zoneId)}" data-name="${escapeHtml(z.zoneName)}" data-region="${escapeHtml(z.regionId)}" data-land-type="${escapeHtml(z.allowedLandType)}" data-min-parcel-area="${Number(z.minParcelAreaSqm || 0)}" data-max-parcel-area="${Number(z.maxParcelAreaSqm || 0)}">${escapeHtml(z.zoneName)} Â· ${escapeHtml(regionLabel(z.regionId))} Â· ${escapeHtml(z.allowedLandType)}</option>`).join("");
     if (allowed.some(z => z.zoneId === current)) select.value = current;
     select.onchange = () => {
         const option = select.selectedOptions[0];
@@ -3004,9 +3004,14 @@ function populateParcelZoneSelect(zones) {
                 (landUses[type] || []).map(use => `<option value="${use}">${use.replaceAll("_", " ")}</option>`).join("");
         }
         const zone = cachedGISZones.find(z => z.zoneId === option.value);
+        if (zone) {
+            const drawnAreaSqm = parcelGeoJSON && typeof turf !== "undefined"
+                ? turf.area(parcelGeoJSON)
+                : null;
+            updateParcelAreaLimits(zone, drawnAreaSqm);
+        }
         if (zone && parcelMap) {
             drawParcelGISOverlays(option.dataset.region, option.value);
-
         }
         updateParcelDerivedFields();
     };
@@ -3066,8 +3071,68 @@ function initializeParcelMap() {
     parcelMap.on(L.Draw.Event.EDITED, updateParcelGeometry);
     parcelMap.on(L.Draw.Event.DELETED, clearParcelGeometry);
     $("clearParcelMap")?.addEventListener("click", clearParcelMap);
+    $("registerAreaUnit")?.addEventListener("change", () => {
+        if (parcelGeoJSON && typeof turf !== "undefined") {
+            updateParcelAreaLimits(null, turf.area(parcelGeoJSON));
+        } else {
+            updateParcelAreaLimits();
+        }
+    });
 
     setTimeout(() => parcelMap.invalidateSize(), 150);
+}
+
+function updateParcelAreaLimits(zone = null, areaSqm = null) {
+    const selectedZone = zone || cachedGISZones.find(
+        item => item.zoneId === $("registerZoneId")?.value
+    );
+    const display = $("parcelAreaLimits");
+    if (!display) return;
+
+    if (!selectedZone) {
+        display.textContent = "Select a GIS zone to view its minimum and maximum parcel area.";
+        return;
+    }
+
+    const unit = $("registerAreaUnit")?.value || "SQ_FT";
+    const minArea = Number(selectedZone.minParcelAreaSqm || 0);
+    const maxArea = Number(selectedZone.maxParcelAreaSqm || 0);
+    const minText = minArea > 0 ? formatGISArea(minArea, unit) : "No minimum configured";
+    const maxText = maxArea > 0 ? formatGISArea(maxArea, unit) : "No maximum configured";
+    const rangeText = `Allowed parcel size: ${minText} – ${maxText}`;
+
+    if (!Number.isFinite(areaSqm)) {
+        display.textContent = rangeText;
+        return;
+    }
+
+    if (minArea > 0 && areaSqm < minArea) {
+        display.textContent = `${rangeText}. Current drawing is below the minimum (${formatGISArea(areaSqm, unit)}).`;
+        return;
+    }
+    if (maxArea > 0 && areaSqm > maxArea) {
+        display.textContent = `${rangeText}. Current drawing exceeds the maximum (${formatGISArea(areaSqm, unit)}).`;
+        return;
+    }
+
+    display.textContent = `${rangeText}. Current drawing is within the configured limits (${formatGISArea(areaSqm, unit)}).`;
+}
+
+function getParcelAreaLimitError(areaSqm) {
+    const zone = cachedGISZones.find(
+        item => item.zoneId === $("registerZoneId")?.value
+    );
+    if (!zone || !Number.isFinite(areaSqm)) return "";
+    const minArea = Number(zone.minParcelAreaSqm || 0);
+    const maxArea = Number(zone.maxParcelAreaSqm || 0);
+
+    if (minArea > 0 && areaSqm < minArea) {
+        return `Parcel is below the zone minimum of ${formatGISArea(minArea, $("registerAreaUnit")?.value || "SQ_FT")}.`;
+    }
+    if (maxArea > 0 && areaSqm > maxArea) {
+        return `Parcel exceeds the zone maximum of ${formatGISArea(maxArea, $("registerAreaUnit")?.value || "SQ_FT")}.`;
+    }
+    return "";
 }
 
 function updateParcelDerivedFields() {
@@ -3107,10 +3172,16 @@ function updateParcelGeometry() {
         const unit = $("registerAreaUnit")?.value || "SQ_FT";
         $("gisCalculatedArea").textContent = formatGISArea(area, unit);
         updateParcelDerivedFields();
+        updateParcelAreaLimits(null, area);
     } else {
         $("gisCalculatedArea").textContent = "Pending server calculation";
     }
-    $("parcelMapStatus").textContent = "Parcel boundary drawn â€” spatial validation required before registration";
+    const areaLimitError = typeof turf !== "undefined"
+        ? getParcelAreaLimitError(turf.area(parcelGeoJSON))
+        : "";
+    $("parcelMapStatus").textContent = areaLimitError
+        ? `Area limit warning: ${areaLimitError}`
+        : "Parcel boundary drawn — spatial validation required before registration";
 }
 
 function clearParcelGeometry() {
@@ -3123,6 +3194,7 @@ function clearParcelGeometry() {
     if ($("registerLatitude")) $("registerLatitude").value = "";
     if ($("registerLongitude")) $("registerLongitude").value = "";
     if ($("parcelMapStatus")) $("parcelMapStatus").textContent = "No parcel boundary drawn";
+    updateParcelAreaLimits();
 }
 
 function clearParcelMap() {
@@ -3167,14 +3239,21 @@ if (!$("registerZoneId")?.value || !$("registerParcelGeoJSON")?.value) {
     }
 
     if (!validateLandRegistrationForm()) {
-    notify(
-        "Please correct the highlighted fields before registering land.",
-        "error"
-    );
-    return;
-}
+        notify(
+            "Please correct the highlighted fields before registering land.",
+            "error"
+        );
+        return;
+    }
 
-
+    const drawnParcelAreaSqm = typeof turf !== "undefined"
+        ? turf.area(JSON.parse($("registerParcelGeoJSON").value))
+        : NaN;
+    const parcelAreaLimitError = getParcelAreaLimitError(drawnParcelAreaSqm);
+    if (parcelAreaLimitError) {
+        notify(parcelAreaLimitError, "error");
+        return;
+    }
 
     try {
 
@@ -10273,6 +10352,7 @@ async function loadZoneManagement() {
                                 <th>Lease policy</th>
                                 <th>Actual Zone Area</th>
                                 <th>Maximum Zone Area</th>
+                                <th>Minimum Parcel Area</th>
                                 <th>Maximum Parcel Area</th>
                                 <th>Status</th>
                                 <th>Geometry</th>
@@ -10302,6 +10382,11 @@ async function loadZoneManagement() {
                                     <td>
                                         ${Number(zone.maxZoneAreaSqm) > 0
                                             ? escapeHtml(formatGISArea(Number(zone.maxZoneAreaSqm), "ACRE"))
+                                            : "Not configured"}
+                                    </td>
+                                    <td>
+                                        ${Number(zone.minParcelAreaSqm) > 0
+                                            ? escapeHtml(formatGISArea(Number(zone.minParcelAreaSqm), "ACRE"))
                                             : "Not configured"}
                                     </td>
                                     <td>
@@ -10381,6 +10466,9 @@ function editGISZone(zoneId) {
     $("zoneLeasePolicy").value = zone.leasePolicy || "ALLOWED";
     $("zoneAreaUnit").value = "ACRE";
     $("zoneMaxArea").value = (Number(zone.maxZoneAreaSqm) / GIS_AREA_TO_SQM.ACRE).toFixed(4).replace(/\.?0+$/, "");
+    $("zoneMinParcelArea").value = Number(zone.minParcelAreaSqm) > 0
+        ? (Number(zone.minParcelAreaSqm) / GIS_AREA_TO_SQM.ACRE).toFixed(4).replace(/\.?0+$/, "")
+        : "0";
     $("zoneMaxParcelArea").value = (Number(zone.maxParcelAreaSqm) / GIS_AREA_TO_SQM.ACRE).toFixed(4).replace(/\.?0+$/, "");
 
     zoneDrawnItems.clearLayers();
@@ -10436,6 +10524,7 @@ async function submitZoneCreation(event) {
     const leasePolicy = $("zoneLeasePolicy")?.value;
 
     const maxZoneArea = Number($("zoneMaxArea")?.value);
+    const minParcelArea = Number($("zoneMinParcelArea")?.value);
     const maxParcelArea = Number($("zoneMaxParcelArea")?.value);
     const areaUnit = $("zoneAreaUnit")?.value || "SQ_FT";
 
@@ -10446,11 +10535,13 @@ async function submitZoneCreation(event) {
 
     if (
         !Number.isFinite(maxZoneArea) ||
+        !Number.isFinite(minParcelArea) ||
         !Number.isFinite(maxParcelArea) ||
         maxZoneArea <= 0 ||
+        minParcelArea <= 0 ||
         maxParcelArea <= 0
     ) {
-        notify("Enter valid maximum zone and parcel areas.", "error");
+        notify("Enter positive maximum zone, minimum parcel and maximum parcel areas.", "error");
         return;
     }
 
@@ -10462,7 +10553,13 @@ async function submitZoneCreation(event) {
     }
 
     const maxZoneAreaSqm = maxZoneArea * conversionFactor;
+    const minParcelAreaSqm = minParcelArea * conversionFactor;
     const maxParcelAreaSqm = maxParcelArea * conversionFactor;
+
+    if (minParcelAreaSqm > maxParcelAreaSqm) {
+        notify("Minimum parcel area cannot exceed maximum parcel area.", "error");
+        return;
+    }
 
     if (maxParcelAreaSqm > maxZoneAreaSqm) {
         notify("Maximum parcel area cannot exceed maximum zone area.", "error");
@@ -10523,6 +10620,14 @@ async function submitZoneCreation(event) {
         return;
     }
 
+    if (minParcelAreaSqm > drawnZoneAreaSqm) {
+        notify(
+            "Minimum parcel area cannot exceed the actual drawn zone area.",
+            "error"
+        );
+        return;
+    }
+
     const button = $("createZoneButton");
 
     if (!button) {
@@ -10536,6 +10641,7 @@ async function submitZoneCreation(event) {
         allowedLandType,
         leasePolicy,
         maxZoneAreaSqm,
+        minParcelAreaSqm,
         maxParcelAreaSqm,
         geojson
     };

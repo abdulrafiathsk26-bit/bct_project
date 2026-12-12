@@ -297,6 +297,10 @@
                     No parcel boundary drawn
                   </span>
                 </div>
+                <div class="info-box">
+                  <strong>Parcel size rules</strong>
+                  <span id="parcelAreaLimits">Select a GIS zone to view its minimum and maximum parcel area.</span>
+                </div>
 
                 <div class="gis-summary">
                   <div>
@@ -985,6 +989,10 @@
               <div class="field">
                 <label for="zoneMaxArea">Maximum zone area</label>
                 <input id="zoneMaxArea" type="number" min="0.001" step="any" required placeholder="e.g. 100">
+              </div>
+              <div class="field">
+                <label for="zoneMinParcelArea">Minimum parcel area within this zone</label>
+                <input id="zoneMinParcelArea" type="number" min="0" step="any" required placeholder="e.g. 0.05">
               </div>
               <div class="field">
                 <label for="zoneMaxParcelArea">Maximum parcel area within this zone</label>

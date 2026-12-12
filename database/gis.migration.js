@@ -83,6 +83,11 @@ function migrateGISSchema() {
             );
         `);
 
+        // Physical drawing limits are stored in square metres.
+        // The selected display unit is a frontend concern only.
+        addColumnIfMissing("zones", "max_zone_area_sqm", "REAL NOT NULL DEFAULT 0");
+        addColumnIfMissing("zones", "max_parcel_area_sqm", "REAL NOT NULL DEFAULT 0");
+
         // --------------------------------------------------
         // LAND LEASES
         // --------------------------------------------------

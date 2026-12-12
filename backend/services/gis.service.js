@@ -1,7 +1,8 @@
-
+﻿
 const db = require("../../database/database");
 const turf = require("@turf/turf");
-const gisReferenceService = require("./gis-reference.service");
+const fs = require("fs");
+const path = require("path");
 const crypto = require("crypto");
 const {
     createLeaseOnBlockchain,
@@ -36,6 +37,102 @@ const LAND_USE_CATALOGUE = {
         "RESTRICTED_HOLDING"
     ]
 };
+
+const DISTRICT_LGD_BY_REGION = {
+    "REGION-01": 510,
+    "REGION-02": 749
+};
+
+let districtFeaturesCache = null;
+
+function getDistrictFeatures() {
+    if (districtFeaturesCache) {
+        return districtFeaturesCache;
+    }
+
+    const candidates = [];
+
+    for (const start of [process.cwd(), __dirname]) {
+        let directory = path.resolve(start);
+
+        for (let depth = 0; depth < 8; depth += 1) {
+            candidates.push(
+                path.join(
+                    directory,
+                    "frontend",
+                    "data",
+                    "gis",
+                    "districts.geojson"
+                )
+            );
+
+            const parent = path.dirname(directory);
+
+            if (parent === directory) break;
+
+            directory = parent;
+        }
+    }
+
+    const filePath = [...new Set(candidates)]
+        .find(candidate => fs.existsSync(candidate));
+
+    if (!filePath) {
+        throw new Error(
+            "District boundary file is unavailable."
+        );
+    }
+
+    const parsed = JSON.parse(
+        fs.readFileSync(filePath, "utf8")
+    );
+
+    const features =
+        parsed.type === "FeatureCollection"
+            ? parsed.features
+            : parsed.type === "Feature"
+                ? [parsed]
+                : [];
+
+    if (!features.length) {
+        throw new Error(
+            "District GeoJSON contains no features."
+        );
+    }
+
+    districtFeaturesCache = features;
+
+    return features;
+}
+
+function assertPolygonInsideRegion(polygon, regionId) {
+    const expectedLGD =
+        DISTRICT_LGD_BY_REGION[regionId];
+
+    if (!expectedLGD) {
+        throw new Error(
+            "No district boundary is configured for this region."
+        );
+    }
+
+    const district = getDistrictFeatures().find(
+        feature =>
+            Number(feature.properties?.district_lgd) === expectedLGD
+    );
+
+    if (!district) {
+        throw new Error(
+            "Selected district boundary was not found."
+        );
+    }
+
+    if (!turf.booleanWithin(polygon, district)) {
+        throw new Error(
+            "The complete zone must be inside the selected district."
+        );
+    }
+}
+
 
 function fail(message, statusCode = 400) {
     const error = new Error(message);
@@ -170,46 +267,6 @@ function getRegion(regionId) {
     return region;
 }
 
-
-function getDistrictBoundary(regionId) {
-    const references = gisReferenceService.getReferenceLayers(regionId);
-    if (!references.districts) return null;
-    const feature = references.districts.features.find(item => item.properties?.regionId === regionId);
-    return feature || null;
-}
-
-function assertWithinDistrict(regionId, polygon, label = "Geometry") {
-    const district = getDistrictBoundary(regionId);
-    // Until a real provider boundary is imported, do not invent a polygon or
-    // pretend geofencing is active. The map API reports this limitation.
-    if (!district) return { checked: false, status: "BOUNDARY_NOT_IMPORTED" };
-    let valid = false;
-    try {
-        const districtFeature = turf.feature(district.geometry);
-        if (typeof turf.booleanValid === "function" && !turf.booleanValid(districtFeature)) {
-            fail("Imported district boundary is invalid; district geofencing is unavailable until the reference data is repaired.", 503);
-        }
-        valid = turf.booleanWithin(polygon, districtFeature);
-    } catch (error) {
-        if (error.statusCode) throw error;
-        valid = false;
-    }
-    if (!valid) fail(`${label} must be completely inside the imported ${regionId === "REGION-01" ? "Krishna" : "NTR"} district boundary.`, 409);
-    return { checked: true, status: "WITHIN_DISTRICT" };
-}
-
-function getZoneIntegrity(zone) {
-    try {
-        const polygon = parseGeoJSON(zone.geojson, "Stored zone boundary");
-        const result = assertWithinDistrict(zone.regionId, polygon, `Stored zone ${zone.zoneName}`);
-        return result.status;
-    } catch (error) {
-        if (error.statusCode === 409) return "OUTSIDE_DISTRICT";
-        if (error.statusCode === 503) return "BOUNDARY_DATA_INVALID";
-        return "INVALID_GEOMETRY";
-    }
-}
-
 function getZoneRow(zoneId) {
     const zone = db.prepare(`
         SELECT
@@ -220,6 +277,8 @@ function getZoneRow(zoneId) {
             lease_policy AS leasePolicy,
             status,
             geojson,
+            max_zone_area_sqm AS maxZoneAreaSqm,
+            max_parcel_area_sqm AS maxParcelAreaSqm,
             geometry_hash AS geometryHash,
             geometry_version AS geometryVersion,
             created_by AS createdBy,
@@ -297,6 +356,7 @@ function getStoredLandGeometry(row) {
 // CREATE ZONE
 // ------------------------------------------------------
 
+
 function createZone(actor, payload = {}) {
     requireSupervisor(actor);
 
@@ -304,6 +364,7 @@ function createZone(actor, payload = {}) {
     getRegion(regionId);
 
     const zoneName = String(payload.zoneName || "").trim();
+
     const allowedLandType = String(
         payload.allowedLandType || ""
     ).trim().toUpperCase();
@@ -311,6 +372,10 @@ function createZone(actor, payload = {}) {
     const leasePolicy = String(
         payload.leasePolicy || "ALLOWED"
     ).trim().toUpperCase();
+
+    // -----------------------------------------
+    // BASIC VALIDATION
+    // -----------------------------------------
 
     if (!zoneName) {
         fail("Zone name is required.");
@@ -324,14 +389,67 @@ function createZone(actor, payload = {}) {
         fail("Lease policy must be ALLOWED or BANNED.");
     }
 
-    const polygon = parseGeoJSON(payload.geojson);
-    const calculatedZoneArea = turf.area(polygon);
-    // Guard against accidental world-scale polygons caused by drawing at an
-    // unsuitable zoom level. This is a sanity ceiling, not a cadastral boundary.
-    if (!Number.isFinite(calculatedZoneArea) || calculatedZoneArea <= 0 || calculatedZoneArea > 500_000_000) {
-        fail("Zone boundary area is invalid or exceeds the 500 km² safety limit. Zoom into the selected district and redraw the zone.", 400);
+    // -----------------------------------------
+    // AREA LIMIT VALIDATION
+    // Values received from frontend are SQ_M.
+    // -----------------------------------------
+
+    const maxZoneAreaSqm = Number(payload.maxZoneAreaSqm);
+    const maxParcelAreaSqm = Number(payload.maxParcelAreaSqm);
+
+    if (
+        !Number.isFinite(maxZoneAreaSqm) ||
+        !Number.isFinite(maxParcelAreaSqm) ||
+        maxZoneAreaSqm <= 0 ||
+        maxParcelAreaSqm <= 0
+    ) {
+        fail("Both maximum zone area and maximum parcel area must be positive.");
     }
-    assertWithinDistrict(regionId, polygon, "Zone boundary");
+
+    if (maxParcelAreaSqm > maxZoneAreaSqm) {
+        fail("Maximum parcel area cannot exceed maximum zone area.");
+    }
+
+    // -----------------------------------------
+    // POLYGON VALIDATION
+    // -----------------------------------------
+
+    const polygon = parseGeoJSON(payload.geojson);
+
+    // Zone must be completely inside its district.
+    assertPolygonInsideRegion(polygon, regionId);
+
+    // Turf returns square metres.
+    const calculatedZoneArea = turf.area(polygon);
+
+    if (
+        !Number.isFinite(calculatedZoneArea) ||
+        calculatedZoneArea <= 0
+    ) {
+        fail("Zone boundary has an invalid area.");
+    }
+
+    // Enforce configured maximum zone area.
+    if (calculatedZoneArea > maxZoneAreaSqm) {
+        fail(
+            "Zone boundary exceeds the configured maximum zone area.",
+            409
+        );
+    }
+
+    // Additional absolute safety ceiling.
+    // 500,000,000 square metres = 500 kmÂ².
+    if (calculatedZoneArea > 500_000_000) {
+        fail(
+            "Zone boundary exceeds the 500 kmÂ² safety ceiling.",
+            409
+        );
+    }
+
+    // -----------------------------------------
+    // CREATE ZONE RECORD
+    // -----------------------------------------
+
     const hash = geometryHash(polygon);
     const timestamp = now();
     const zoneId = makeId("ZONE");
@@ -345,6 +463,8 @@ function createZone(actor, payload = {}) {
             lease_policy,
             status,
             geojson,
+            max_zone_area_sqm,
+            max_parcel_area_sqm,
             geometry_hash,
             geometry_version,
             created_by,
@@ -352,7 +472,10 @@ function createZone(actor, payload = {}) {
             created_at,
             updated_at
         )
-        VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?, 1, ?, ?, ?, ?)
+        VALUES (
+            ?, ?, ?, ?, ?, 'ACTIVE', ?,
+            ?, ?, ?, 1, ?, ?, ?, ?
+        )
     `).run(
         zoneId,
         regionId,
@@ -360,12 +483,18 @@ function createZone(actor, payload = {}) {
         allowedLandType,
         leasePolicy,
         JSON.stringify(polygon.geometry),
+        maxZoneAreaSqm,
+        maxParcelAreaSqm,
         hash,
         actor.userId,
         actor.userId,
         timestamp,
         timestamp
     );
+
+    // -----------------------------------------
+    // AUDIT EVENT
+    // -----------------------------------------
 
     db.prepare(`
         INSERT INTO audit_events (
@@ -387,6 +516,9 @@ function createZone(actor, payload = {}) {
             zoneName,
             allowedLandType,
             leasePolicy,
+            maxZoneAreaSqm,
+            maxParcelAreaSqm,
+            calculatedZoneArea,
             geometryHash: hash
         }),
         timestamp
@@ -394,6 +526,7 @@ function createZone(actor, payload = {}) {
 
     return getZoneRow(zoneId);
 }
+
 
 // ------------------------------------------------------
 // GET ZONES
@@ -445,7 +578,9 @@ function getZones(actor) {
         leasePolicy: row.lease_policy,
         status: row.status,
         geojson: JSON.parse(row.geojson),
-        integrityStatus: getZoneIntegrity({ regionId: row.region_id, zoneName: row.zone_name, geojson: row.geojson }),
+        actualAreaSqm: turf.area(parseGeoJSON(row.geojson, "Stored zone geometry")),
+        maxZoneAreaSqm: Number(row.max_zone_area_sqm || 0),
+        maxParcelAreaSqm: Number(row.max_parcel_area_sqm || 0),
         geometryHash: row.geometry_hash,
         geometryVersion: row.geometry_version,
         createdBy: row.created_by,
@@ -488,19 +623,73 @@ function updateZone(actor, zoneId, payload = {}) {
         fail("Unsupported allowed land type.");
     }
 
+    const leasePolicy = payload.leasePolicy === undefined
+        ? zone.leasePolicy
+        : String(payload.leasePolicy).trim().toUpperCase();
+    if (!["ALLOWED", "BANNED"].includes(leasePolicy)) {
+        fail("Lease policy must be ALLOWED or BANNED.");
+    }
+
+    const maxZoneAreaSqm = payload.maxZoneAreaSqm === undefined
+        ? Number(zone.maxZoneAreaSqm || 0)
+        : Number(payload.maxZoneAreaSqm);
+    const maxParcelAreaSqm = payload.maxParcelAreaSqm === undefined
+        ? Number(zone.maxParcelAreaSqm || 0)
+        : Number(payload.maxParcelAreaSqm);
+    if (!Number.isFinite(maxZoneAreaSqm) || !Number.isFinite(maxParcelAreaSqm) ||
+        maxZoneAreaSqm <= 0 || maxParcelAreaSqm <= 0) {
+        fail("Both maximum zone area and maximum parcel area must be positive.");
+    }
+    if (maxParcelAreaSqm > maxZoneAreaSqm) {
+        fail("Maximum parcel area cannot exceed maximum zone area.");
+    }
+
     const boundaryChanged = payload.geojson !== undefined;
 
     const proposedPolygon = boundaryChanged
         ? parseGeoJSON(payload.geojson)
         : parseGeoJSON(zone.geojson);
-    assertWithinDistrict(zone.regionId, proposedPolygon, "Zone boundary");
 
-    // Check every existing parcel assigned to this zone.
+    
+    // -----------------------------------------
+    // UPDATED ZONE GEOMETRY VALIDATION
+    // -----------------------------------------
+
+    // Edited zone must remain inside its assigned district.
+    assertPolygonInsideRegion(proposedPolygon, zone.regionId);
+
+    // Turf returns square metres.
+    const updatedZoneAreaSqm = turf.area(proposedPolygon);
+    const configuredMaxZoneAreaSqm = maxZoneAreaSqm;
+
+    if (
+        !Number.isFinite(updatedZoneAreaSqm) ||
+        updatedZoneAreaSqm <= 0
+    ) {
+        fail("Updated zone boundary has an invalid area.");
+    }
+
+    // Enforce the proposed maximum for this zone.
+    if (updatedZoneAreaSqm > configuredMaxZoneAreaSqm) {
+        fail(
+            "Updated zone boundary exceeds its configured maximum area.",
+            409
+        );
+    }
+
+    // Preserve the absolute safety ceiling used during zone creation.
+    if (updatedZoneAreaSqm > 500_000_000) {
+        fail(
+            "Updated zone boundary exceeds the 500 km² safety ceiling.",
+            409
+        );
+    }
+// Check every existing parcel assigned to this zone.
     // Boundary changes are rejected if any parcel is no
     // longer fully contained in the proposed zone polygon.
 
     const parcels = db.prepare(`
-        SELECT land_id, geojson, status, land_type, land_use_type
+        SELECT land_id, geojson, status, land_type, land_use_type, parcel_area, area_unit
         FROM lands
         WHERE zone_id = ?
           AND geojson IS NOT NULL
@@ -520,6 +709,12 @@ function updateZone(actor, zoneId, payload = {}) {
         if (!turf.booleanWithin(parcelPolygon, proposedPolygon)) {
             fail(
                 `Zone boundary cannot be changed because parcel ${parcel.land_id} would fall partly or fully outside it.`,
+                409
+            );
+        }
+        if (turf.area(parcelPolygon) > maxParcelAreaSqm) {
+            fail(
+                `Maximum parcel area cannot be reduced below the area of existing parcel ${parcel.land_id}.`,
                 409
             );
         }
@@ -559,6 +754,9 @@ function updateZone(actor, zoneId, payload = {}) {
             SET
                 zone_name = ?,
                 allowed_land_type = ?,
+                lease_policy = ?,
+                max_zone_area_sqm = ?,
+                max_parcel_area_sqm = ?,
                 geojson = ?,
                 geometry_hash = ?,
                 geometry_version = ?,
@@ -568,6 +766,9 @@ function updateZone(actor, zoneId, payload = {}) {
         `).run(
             zoneName,
             allowedLandType,
+            leasePolicy,
+            maxZoneAreaSqm,
+            maxParcelAreaSqm,
             JSON.stringify(proposedPolygon.geometry),
             hash,
             nextVersion,
@@ -596,7 +797,11 @@ function updateZone(actor, zoneId, payload = {}) {
                 newGeometryHash: hash,
                 geometryVersion: nextVersion,
                 zoneName,
-                allowedLandType
+                allowedLandType,
+                leasePolicy,
+                maxZoneAreaSqm,
+                maxParcelAreaSqm,
+                actualAreaSqm: updatedZoneAreaSqm
             }),
             timestamp
         );
@@ -604,6 +809,35 @@ function updateZone(actor, zoneId, payload = {}) {
 
     transaction();
 
+    return getZoneRow(zoneId);
+}
+
+// ------------------------------------------------------
+// DEACTIVATE ZONE (SAFE SOFT DELETE)
+// ------------------------------------------------------
+function deactivateZone(actor, zoneId) {
+    requireSupervisor(actor);
+    const zone = getZoneRow(zoneId);
+    if (!zone) fail("Zone not found.", 404);
+    assertZoneRegion(zone, actor);
+    if (zone.status !== "ACTIVE") fail("Only an active zone can be deactivated.", 409);
+
+    const parcelCount = db.prepare("SELECT COUNT(*) AS count FROM lands WHERE zone_id = ?").get(zoneId).count;
+    const leaseCount = db.prepare("SELECT COUNT(*) AS count FROM land_leases WHERE zone_id = ?").get(zoneId).count;
+    if (parcelCount > 0 || leaseCount > 0) {
+        fail("This zone contains linked parcel or lease records. It cannot be deactivated; preserve its history and manage those records first.", 409);
+    }
+
+    const timestamp = now();
+    const transaction = db.transaction(() => {
+        db.prepare("UPDATE zones SET status = 'INACTIVE', updated_by = ?, updated_at = ? WHERE zone_id = ? AND status = 'ACTIVE'")
+            .run(actor.userId, timestamp, zoneId);
+        db.prepare(`INSERT INTO audit_events (entity_type, entity_id, action, performed_by, details, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)`)
+            .run("GIS_ZONE", zoneId, "ZONE_DEACTIVATED", actor.userId,
+                JSON.stringify({ zoneName: zone.zoneName, reason: "Supervisor deactivated empty zone; record retained." }), timestamp);
+    });
+    transaction();
     return getZoneRow(zoneId);
 }
 
@@ -679,8 +913,13 @@ function updateLeasePolicy(actor, zoneId, leasePolicy) {
 // VALIDATE PARCEL GEOMETRY
 // ------------------------------------------------------
 
+
 function validateParcel(actor, payload = {}) {
     requireOfficer(actor);
+
+    // -----------------------------------------
+    // SELECTED ZONE VALIDATION
+    // -----------------------------------------
 
     const zoneId = payload.zoneId;
     const zone = getZoneRow(zoneId);
@@ -690,10 +929,18 @@ function validateParcel(actor, payload = {}) {
     }
 
     if (zone.status !== "ACTIVE") {
-        fail("New parcels cannot be registered in an inactive zone.", 409);
+        fail(
+            "New parcels cannot be registered in an inactive zone.",
+            409
+        );
     }
 
+    // Officer must belong to the selected zone's region.
     assertZoneRegion(zone, actor);
+
+    // -----------------------------------------
+    // LAND CLASSIFICATION
+    // -----------------------------------------
 
     const classification = validateLandClassification(
         zone.allowedLandType,
@@ -701,26 +948,81 @@ function validateParcel(actor, payload = {}) {
         payload.landUseType
     );
 
-    const parcelPolygon = parseGeoJSON(payload.geojson);
-    const zonePolygon = parseGeoJSON(zone.geojson, "Zone boundary");
-    assertWithinDistrict(zone.regionId, zonePolygon, "Stored zone boundary");
-    assertWithinDistrict(zone.regionId, parcelPolygon, "Parcel boundary");
+    // -----------------------------------------
+    // PARCEL GEOMETRY
+    // -----------------------------------------
 
+    const parcelPolygon = parseGeoJSON(payload.geojson);
+    const zonePolygon = parseGeoJSON(
+        zone.geojson,
+        "Zone boundary"
+    );
+
+    // Entire parcel must be inside selected zone.
     if (!turf.booleanWithin(parcelPolygon, zonePolygon)) {
-        fail("The entire parcel polygon must be inside the selected zone.", 409);
+        fail(
+            "The entire parcel polygon must be inside the selected zone.",
+            409
+        );
     }
 
-    // --------------------------------------------------
-    // Reject positive-area overlap with existing parcels
-    // in the same zone. Boundary touching alone is allowed.
-    // --------------------------------------------------
+    // -----------------------------------------
+    // PARCEL AREA VALIDATION
+    // -----------------------------------------
+
+    const calculatedArea = turf.area(parcelPolygon);
+
+    if (
+        !Number.isFinite(calculatedArea) ||
+        calculatedArea <= 0
+    ) {
+        fail("Parcel area is invalid.");
+    }
+
+    const maxParcelAreaSqm = Number(
+        zone.maxParcelAreaSqm || 0
+    );
+
+    if (
+        maxParcelAreaSqm > 0 &&
+        calculatedArea > maxParcelAreaSqm
+    ) {
+        fail(
+            "Parcel exceeds the maximum parcel area configured for this GIS zone.",
+            409
+        );
+    }
+
+    // Legacy safety limit for zones created before
+    // configurable parcel limits were introduced.
+    const legacySafetyLimitSqm = 1_011_714.1056;
+
+    if (
+        maxParcelAreaSqm <= 0 &&
+        calculatedArea > legacySafetyLimitSqm
+    ) {
+        fail(
+            "Parcel exceeds the legacy 250-acre safety limit. Configure a maximum parcel area for this zone.",
+            409
+        );
+    }
+
+    // -----------------------------------------
+    // EXISTING PARCEL OVERLAP VALIDATION
+    // Boundary touching is allowed.
+    // Positive-area overlap is rejected.
+    // -----------------------------------------
 
     const existingParcels = db.prepare(`
         SELECT land_id, geojson
         FROM lands
         WHERE zone_id = ?
           AND geojson IS NOT NULL
-          AND UPPER(status) NOT IN ('INACTIVE', 'REJECTED', 'CANCELLED')
+          AND UPPER(status) NOT IN (
+              'INACTIVE',
+              'REJECTED',
+              'CANCELLED'
+          )
     `).all(zoneId);
 
     for (const existing of existingParcels) {
@@ -730,7 +1032,12 @@ function validateParcel(actor, payload = {}) {
             continue;
         }
 
-        if (turf.booleanDisjoint(parcelPolygon, existingPolygon)) {
+        if (
+            turf.booleanDisjoint(
+                parcelPolygon,
+                existingPolygon
+            )
+        ) {
             continue;
         }
 
@@ -761,21 +1068,25 @@ function validateParcel(actor, payload = {}) {
         }
     }
 
-    // Turf area returns square metres.
-    const calculatedArea = turf.area(parcelPolygon);
+    // -----------------------------------------
+    // CENTROID
+    // -----------------------------------------
 
-    if (!Number.isFinite(calculatedArea) || calculatedArea <= 0 || calculatedArea > 1_011_714.1056) {
-        fail("Parcel area is invalid or exceeds the 250-acre safety limit. Zoom into the selected zone and redraw the parcel.", 400);
-    }
-
-    // Turf centroid is the average-coordinate centroid.
-    // It is stored separately from the full polygon boundary.
     const center = turf.centroid(parcelPolygon);
-    const [longitude, latitude] = center.geometry.coordinates;
+
+    const [
+        longitude,
+        latitude
+    ] = center.geometry.coordinates;
+
+    // -----------------------------------------
+    // VALIDATED PARCEL RESULT
+    // -----------------------------------------
 
     return {
         zoneId: zone.zoneId,
         regionId: zone.regionId,
+
         landType: classification.landType,
         landUseType: classification.landUseType,
 
@@ -798,6 +1109,7 @@ function validateParcel(actor, payload = {}) {
         }
     };
 }
+
 
 function parseLeaseWindow(startDate, endDate) {
     if (!startDate || !endDate) fail("Lease start and end dates are required.");
@@ -954,7 +1266,7 @@ async function createLease(actor, payload = {}) {
         db.prepare(`INSERT INTO audit_events (entity_type, entity_id, action, performed_by, details, created_at)
             VALUES (?, ?, ?, ?, ?, ?)`)
             .run("LAND_LEASE", leaseId, "LEASE_CREATED", actor.userId,
-                JSON.stringify({ landId, zoneId, lesseeId, lessorType, startsAt: window.startISO, expiresAt: window.endISO, transactionHash: chain.transactionHash }), now());
+                JSON.stringify({ landId, zoneId, lesseeId, lessorType, startsAt: window.startISO, expiresAt: window.expiresISO, transactionHash: chain.transactionHash }), now());
     } catch (error) {
         db.prepare(`UPDATE land_leases SET status = 'FAILED', updated_at = ? WHERE lease_id = ?`).run(now(), leaseId);
         throw error;
@@ -966,7 +1278,7 @@ async function createLease(actor, payload = {}) {
 }
 
 // ------------------------------------------------------
-// RENEW LEASE — creates a new linked record
+// RENEW LEASE â€” creates a new linked record
 // ------------------------------------------------------
 
 async function renewLease(actor, leaseId, payload = {}) {
@@ -1164,60 +1476,153 @@ async function finalizeLeaseExpiry(actor, leaseId) {
 
 
 // ------------------------------------------------------
-// GIS MAP DATA — zones and registered parcel boundaries
+// GIS MAP DATA â€” zones and registered parcel boundaries
 // ------------------------------------------------------
 
 function getMapData(actor, requestedRegionId = null) {
     if (!actor || !["SUPERVISORY_AUTHORITY", "LAND_ADMIN_OFFICER"].includes(actor.role)) {
         fail("Your role is not authorized to view GIS map data.", 403);
     }
+
     let regionId = requestedRegionId ? String(requestedRegionId) : null;
+
+    // Land Admin Officers remain restricted to their assigned district.
     if (actor.role === "LAND_ADMIN_OFFICER") {
-        if (!actor.regionId) fail("Officer does not have an assigned region.", 403);
-        if (regionId && regionId !== actor.regionId) fail("You cannot view another district.", 403);
-        regionId = actor.regionId;
-    } else if (actor.regionId) {
-        if (regionId && regionId !== actor.regionId) fail("This supervisor is scoped to another district.", 403);
+        if (!actor.regionId) {
+            fail("Officer does not have an assigned region.", 403);
+        }
+
+        if (regionId && regionId !== actor.regionId) {
+            fail("You cannot view another district.", 403);
+        }
+
         regionId = actor.regionId;
     }
 
-    const zoneRows = regionId
-        ? db.prepare("SELECT * FROM zones WHERE region_id = ? ORDER BY created_at").all(regionId)
-        : db.prepare("SELECT * FROM zones ORDER BY created_at").all();
-    const parcelRows = regionId
-        ? db.prepare(`SELECT land_id, survey_number, zone_id, region_id, status, geojson
-            FROM lands WHERE region_id = ? AND geojson IS NOT NULL
-            ORDER BY created_at`).all(regionId)
-        : db.prepare(`SELECT land_id, survey_number, zone_id, region_id, status, geojson
-            FROM lands WHERE geojson IS NOT NULL ORDER BY created_at`).all();
+    // Supervisory Authority:
+    // null regionId = all districts.
+    // Explicit regionId = selected district only.
 
-    const zones = zoneRows.map(row => ({
-        zoneId: row.zone_id, regionId: row.region_id, zoneName: row.zone_name,
-        allowedLandType: row.allowed_land_type, leasePolicy: row.lease_policy,
-        status: row.status, geojson: JSON.parse(row.geojson),
-        integrityStatus: getZoneIntegrity({ regionId: row.region_id, zoneName: row.zone_name, geojson: row.geojson })
-    }));
-    const parcels = parcelRows.flatMap(row => {
+
+    // The map is an operational view: only ACTIVE zones are shown.
+    // Parcel visibility is tied to an ACTIVE parent zone so that a parcel
+    // in an inactive zone (for example, palli) cannot remain on the map.
+    const zoneRows = regionId
+        ? db.prepare(`
+            SELECT * FROM zones
+            WHERE region_id = ? AND UPPER(COALESCE(status, '')) = 'ACTIVE'
+            ORDER BY created_at
+        `).all(regionId)
+        : db.prepare(`
+            SELECT * FROM zones
+            WHERE UPPER(COALESCE(status, '')) = 'ACTIVE'
+            ORDER BY created_at
+        `).all();
+
+    const parcelRows = regionId
+        ? db.prepare(`
+            SELECT l.land_id, l.survey_number, l.zone_id, l.region_id, l.status,
+                   l.geojson, l.latitude, l.longitude, l.parcel_area, l.area_unit,
+                   l.land_type, l.land_use_type
+            FROM lands l
+            INNER JOIN zones z ON z.zone_id = l.zone_id
+            WHERE l.region_id = ?
+              AND UPPER(COALESCE(z.status, '')) = 'ACTIVE'
+              AND UPPER(COALESCE(l.status, '')) NOT IN ('INACTIVE', 'REJECTED', 'CANCELLED')
+            ORDER BY l.created_at
+        `).all(regionId)
+        : db.prepare(`
+            SELECT l.land_id, l.survey_number, l.zone_id, l.region_id, l.status,
+                   l.geojson, l.latitude, l.longitude, l.parcel_area, l.area_unit,
+                   l.land_type, l.land_use_type
+            FROM lands l
+            INNER JOIN zones z ON z.zone_id = l.zone_id
+            WHERE UPPER(COALESCE(z.status, '')) = 'ACTIVE'
+              AND UPPER(COALESCE(l.status, '')) NOT IN ('INACTIVE', 'REJECTED', 'CANCELLED')
+            ORDER BY l.created_at
+        `).all();
+
+    const zones = zoneRows.flatMap(row => {
         try {
-            let geometry = typeof row.geojson === "string" ? JSON.parse(row.geojson) : row.geojson;
-            if (geometry && geometry.type !== "Feature") geometry = { type: "Feature", properties: {}, geometry };
-            if (!geometry || !geometry.geometry) return [];
-            geometry.properties = {
-                ...(geometry.properties || {}),
-                landId: row.land_id, surveyNumber: row.survey_number,
-                zoneId: row.zone_id, regionId: row.region_id, status: row.status
-            };
-            return [geometry];
+            const parsed = typeof row.geojson === "string" ? JSON.parse(row.geojson) : row.geojson;
+            if (!parsed) return [];
+            return [{
+                zoneId: row.zone_id,
+                regionId: row.region_id,
+                zoneName: row.zone_name,
+                allowedLandType: row.allowed_land_type,
+                leasePolicy: row.lease_policy,
+                status: row.status,
+                geojson: parsed
+            }];
         } catch {
             return [];
         }
     });
-    return { zones, parcels, regionId };
-}
 
-// ------------------------------------------------------
-// CITIZEN LEASED LAND — read-only lessee view
-// ------------------------------------------------------
+    const parcels = [];
+    const unmappedParcels = [];
+    for (const row of parcelRows) {
+        const properties = {
+            landId: row.land_id,
+            surveyNumber: row.survey_number,
+            zoneId: row.zone_id,
+            regionId: row.region_id,
+            status: row.status,
+            parcelArea: row.parcel_area,
+            areaUnit: row.area_unit,
+            landType: row.land_type,
+            landUseType: row.land_use_type
+        };
+
+        try {
+            let parsed = row.geojson
+                ? (typeof row.geojson === "string" ? JSON.parse(row.geojson) : row.geojson)
+                : null;
+
+            // Legacy parcels without a polygon can still be located using
+            // their stored centroid. They appear as point markers, not polygons.
+            if (!parsed && Number.isFinite(Number(row.latitude)) &&
+                Number.isFinite(Number(row.longitude)) &&
+                Number(row.latitude) >= -90 && Number(row.latitude) <= 90 &&
+                Number(row.longitude) >= -180 && Number(row.longitude) <= 180) {
+                parsed = {
+                    type: "Feature",
+                    properties: {},
+                    geometry: {
+                        type: "Point",
+                        coordinates: [Number(row.longitude), Number(row.latitude)]
+                    }
+                };
+            }
+
+            if (parsed && parsed.type !== "Feature") {
+                parsed = { type: "Feature", properties: {}, geometry: parsed };
+            }
+            if (!parsed || !parsed.geometry) {
+                unmappedParcels.push(properties);
+                continue;
+            }
+
+            parsed.properties = { ...(parsed.properties || {}), ...properties };
+            parcels.push(parsed);
+        } catch {
+            unmappedParcels.push(properties);
+        }
+    }
+
+    return {
+        zones,
+        parcels,
+        unmappedParcels,
+        regionId,
+        counts: {
+            activeZones: zones.length,
+            visibleParcels: parcels.length,
+            parcelsWithoutGeometry: unmappedParcels.length
+        }
+    };
+}
 
 function getMyLeases(actor) {
     if (!actor || actor.role !== "CITIZEN") {
@@ -1271,6 +1676,7 @@ module.exports = {
     getMapData,
     getMyLeases,
     updateZone,
+    deactivateZone,
     updateLeasePolicy,
     validateParcel,
     getLeases,
@@ -1279,3 +1685,4 @@ module.exports = {
     terminateLease,
     finalizeLeaseExpiry
 };
+

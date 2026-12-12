@@ -14,6 +14,8 @@ const {
 } =
     require("./identity.service");
 
+const gisService = require("./gis.service");
+
 
 // =========================================================
 // ERROR HELPER
@@ -241,14 +243,10 @@ async function createLand(payload = {}) {
     const cleanZone = clean(zone);
     const cleanZoneId = clean(zoneId);
     const cleanGeoJSON = clean(geojson);
-    const cleanGeometryHash = clean(geometryHash);
     const cleanRegion = clean(regionId);
 
     if ((cleanZoneId && !cleanGeoJSON) || (!cleanZoneId && cleanGeoJSON)) {
         fail("A GIS zone and parcel boundary must be supplied together.");
-    }
-    if (cleanZoneId && !/^[a-f0-9]{64}$/i.test(cleanGeometryHash || "")) {
-        fail("Validated parcel geometry hash is missing or invalid.");
     }
     const cleanCreator = clean(createdBy);
 
@@ -341,6 +339,77 @@ if (!Number.isSafeInteger(numericArea) || numericArea <= 0) {
         fail("Specified region does not exist.", 404);
     }
 
+
+// --------------------------------------------------
+// SERVER-SIDE GIS PARCEL VALIDATION
+// Must complete before blockchain registration.
+// --------------------------------------------------
+
+let validatedParcel = null;
+
+if (cleanZoneId) {
+    validatedParcel = gisService.validateParcel(officer, {
+        zoneId: cleanZoneId,
+        geojson: cleanGeoJSON,
+        landType: cleanLandType,
+        landUseType: cleanLandUse
+    });
+
+    const areaToSqm = {
+        SQ_M: 1,
+        SQ_FT: 0.09290304,
+        CENT: 40.468564224,
+        ACRE: 4046.8564224,
+        HECTARE: 10000
+    };
+
+    const conversionFactor = areaToSqm[cleanUnit];
+
+    if (!conversionFactor) {
+        fail("Unsupported area unit for GIS registration.");
+    }
+
+    const declaredAreaSqm = numericArea * conversionFactor;
+    const calculatedAreaSqm = validatedParcel.calculatedArea;
+
+    // Allow up to 5% difference for manual entry and rounding.
+    const allowedDifference = Math.max(
+        calculatedAreaSqm * 0.05,
+        1
+    );
+
+    if (
+        !Number.isFinite(declaredAreaSqm) ||
+        !Number.isFinite(calculatedAreaSqm) ||
+        Math.abs(declaredAreaSqm - calculatedAreaSqm) >
+            allowedDifference
+    ) {
+        fail(
+            "Entered parcel area differs from the GIS-calculated area by more than 5%.",
+            409
+        );
+    }
+}
+
+const finalGeoJSON = validatedParcel
+    ? JSON.stringify(validatedParcel.geojson)
+    : null;
+
+const finalGeometryHash = validatedParcel
+    ? validatedParcel.geometryHash
+    : null;
+
+const finalGeometryVersion = validatedParcel
+    ? validatedParcel.geometryVersion
+    : null;
+
+const finalLatitude = validatedParcel
+    ? validatedParcel.latitude
+    : numericLatitude;
+
+const finalLongitude = validatedParcel
+    ? validatedParcel.longitude
+    : numericLongitude;
     if (db.prepare(`
         SELECT 1 FROM lands WHERE survey_number = ?
     `).get(cleanSurvey)) {
@@ -415,8 +484,8 @@ if (
                 numericArea,
                 cleanUnit,
                 cleanLocation,
-                numericLatitude,
-                numericLongitude,
+                finalLatitude,
+                finalLongitude,
                 clean(geometryReference) || null,
                 cleanLandType,
                 cleanLandUse,
@@ -433,9 +502,9 @@ if (
                 createdAt,
                 createdAt,
                 cleanZoneId || null,
-                cleanGeoJSON || null,
-                cleanGeometryHash || null,
-                cleanZoneId ? Number(geometryVersion || 1) : null
+                finalGeoJSON,
+                finalGeometryHash,
+                finalGeometryVersion
             );
 
             db.prepare(`

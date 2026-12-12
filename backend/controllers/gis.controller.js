@@ -63,6 +63,16 @@ function updateZone(req, res) {
     }
 }
 
+// DELETE /api/gis/zones/:zoneId — safely deactivate an empty zone
+function deactivateZone(req, res) {
+    try {
+        const data = gisService.deactivateZone(req.actor, req.params.zoneId);
+        return res.json({ status: "success", message: "GIS zone deactivated. Its record and audit history were retained.", data });
+    } catch (error) {
+        return sendError(res, error);
+    }
+}
+
 // PATCH /api/gis/zones/:zoneId/lease-policy
 function updateLeasePolicy(req, res) {
     try {
@@ -196,6 +206,7 @@ module.exports = {
     getReferenceData,
     getMyLeases,
     updateZone,
+    deactivateZone,
     updateLeasePolicy,
     validateParcel,
     getLeases,

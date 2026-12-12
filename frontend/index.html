@@ -15,6 +15,11 @@
       rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css"
     />
+    <!-- GIS-MAPLIBRE-CSS -->
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    />
     <link rel="stylesheet" href="style.css" />
   </head>
 
@@ -978,9 +983,19 @@
                 </select>
               </div>
               <div class="field">
+                <label for="zoneMaxArea">Maximum zone area</label>
+                <input id="zoneMaxArea" type="number" min="0.001" step="any" required placeholder="e.g. 100">
+              </div>
+              <div class="field">
+                <label for="zoneMaxParcelArea">Maximum parcel area within this zone</label>
+                <input id="zoneMaxParcelArea" type="number" min="0.001" step="any" required placeholder="e.g. 5">
+              </div>
+              <div class="field">
                 <label for="zoneAreaUnit">Zone area unit</label>
                 <select id="zoneAreaUnit">
                   <option value="SQ_FT" selected>Square feet (sq ft)</option>
+                  <option value="SQ_M">Square metres (sq m)</option>
+                  <option value="CENT">Cents</option>
                   <option value="ACRE">Acres</option>
                   <option value="HECTARE">Hectares</option>
                 </select>
@@ -1070,6 +1085,9 @@
   ====================================================== -->
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- GIS-MAPLIBRE-JS -->
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+    <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.20/leaflet-maplibre-gl.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
     <script src="app.js"></script>

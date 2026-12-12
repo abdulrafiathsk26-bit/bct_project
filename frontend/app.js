@@ -857,7 +857,7 @@ function updateSessionUI() {
 
         $("sessionLabel").textContent =
             loggedIn
-                ? `${identity.name} · ${roleLabel(identity.role)}`
+                ? `${identity.name} Â· ${roleLabel(identity.role)}`
                 : "Public";
     }
 
@@ -2115,7 +2115,7 @@ function renderLands(lands) {
                             isPublic
                                 ? "Restricted"
                                 : land.accessType === "LEASED"
-                                    ? "Leased access — ownership unchanged"
+                                    ? "Leased access â€” ownership unchanged"
                                     : land.ownershipStatus
                         )}
 
@@ -2388,7 +2388,7 @@ function setupLandRegistrationValidation() {
 }
 
 /* ============================================================
-   GIS PARCEL MAP — FRONTEND
+   GIS PARCEL MAP â€” FRONTEND
    ============================================================ */
 
 let parcelMap = null;
@@ -2398,6 +2398,71 @@ let parcelGeoJSON = null;
 
 const GIS_MAP_CENTER = [16.45, 80.65];
 const GIS_MAP_ZOOM = 9;
+
+// Combined reference extent derived from Krishna and NTR district polygons.
+// Coordinates are [latitude, longitude].
+const GIS_PROJECT_BOUNDS = [
+    [15.709728318, 80.002229526],
+    [17.153243803, 81.560592596]
+];
+
+const GIS_REGION_LGD = {
+    "REGION-01": 510, // Krishna
+    "REGION-02": 749  // NTR
+};
+
+function fitGISMapToRegion(map, regionId = null) {
+    if (!map || typeof L === "undefined") return;
+
+    const features = Array.isArray(map._gisDistrictFeatures)
+        ? map._gisDistrictFeatures
+        : [];
+    const selectedLGD = GIS_REGION_LGD[regionId];
+    const selectedFeature = selectedLGD
+        ? features.find(feature => Number(feature?.properties?.district_lgd) === selectedLGD)
+        : null;
+    const isOfficerMap = map === parcelMap && Boolean(identity?.regionId);
+
+    let targetBounds;
+    if (isOfficerMap && selectedFeature) {
+        // Officer map is centred on, and constrained to, the officer's assigned district.
+        targetBounds = L.geoJSON(selectedFeature).getBounds();
+    } else if (features.length) {
+        // Supervisor gets a close overview of both project districts, not a default single-district zoom.
+        targetBounds = L.geoJSON({ type: "FeatureCollection", features }).getBounds();
+    } else {
+        targetBounds = L.latLngBounds(GIS_PROJECT_BOUNDS);
+    }
+
+    if (!targetBounds?.isValid()) return;
+
+    const navigationBounds = isOfficerMap
+        ? targetBounds.pad(0.08)
+        : targetBounds.pad(0.10);
+    map.setMaxBounds(navigationBounds);
+    map.options.maxBoundsViscosity = 0.95;
+
+    const minimumZoom = map.getBoundsZoom(targetBounds, false, L.point(18, 18));
+    if (Number.isFinite(minimumZoom)) map.setMinZoom(minimumZoom);
+
+    map.invalidateSize();
+    map.fitBounds(targetBounds, {
+        padding: isOfficerMap ? [20, 20] : [12, 12],
+        maxZoom: isOfficerMap ? 12 : 11
+    });
+}
+
+function applyGISProjectMapLock(map) {
+    if (!map || typeof L === "undefined") return;
+
+    // Restrict panning to the combined Krishna + NTR project area.
+    // Do not fit/zoom here: district GeoJSON loads asynchronously, and the
+    // district-specific fit must happen only after that boundary is available.
+    const projectBounds = L.latLngBounds(GIS_PROJECT_BOUNDS);
+
+    map.setMaxBounds(projectBounds.pad(0.12));
+    map.options.maxBoundsViscosity = 0.85;
+}
 
 const GIS_AREA_TO_SQM = {
     SQ_M: 1,
@@ -2418,32 +2483,300 @@ function formatGISArea(areaSqm, unit) {
 let cachedGISZones = [];
 let zoneOverlayGroup = null;
 let zoneParcelOverlayGroup = null;
-let zoneReferenceGroups = [];
 let parcelZoneOverlayGroup = null;
 let parcelExistingOverlayGroup = null;
-let parcelReferenceGroups = [];
 let parcelOverlayData = { zones: [], parcels: [] };
 
-function addGISBaseLayer(map, statusId = "parcelMapStatus") {
-    // Esri's light-gray canvas tiles are public and do not require an API key.
-    // The separate reference/label layer is deliberately not added.
-    const light = L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        {
-            maxZoom: 16,
-            attribution: "Tiles © Esri — Sources: Esri, HERE, Garmin, USGS, NGA"
+async function addGISBaseLayer(map, statusId = "parcelMapStatus") {
+    if (!map || typeof L.maplibreGL !== "function") {
+        throw new Error("MapLibre Leaflet adapter is unavailable.");
+    }
+
+    if (map._gisBaseLayerLoading || map._gisBaseLayer) {
+        return map._gisBaseLayer || null;
+    }
+
+    map._gisBaseLayerLoading = true;
+
+    const status = document.getElementById(statusId);
+    if (status) status.textContent = "Loading clean GIS basemap...";
+
+    try {
+        const styleUrl = "https://tiles.openfreemap.org/styles/liberty";
+
+        const response = await fetch(styleUrl, {
+            mode: "cors",
+            cache: "default"
+        });
+
+        if (!response.ok) {
+            throw new Error(`Basemap style request failed: HTTP ${response.status}`);
         }
-    );
-    let fallbackUsed = false;
-    light.on("tileerror", () => {
-        if (fallbackUsed) return;
-        fallbackUsed = true;
-        map.removeLayer(light);
-        const status = document.getElementById(statusId);
-        if (status) status.textContent = "Label-free basemap unavailable. Reference road, water, district and parcel overlays remain available.";
+
+        const style = await response.json();
+
+        if (!style || !Array.isArray(style.layers) || !style.sources) {
+            throw new Error("The basemap returned an invalid MapLibre style.");
+        }
+
+        // Remove every symbol layer: text labels, road names,
+        // place names, POI icons and other symbol-based labels.
+        //
+        // Also remove non-symbol building, POI and house-number
+        // geometry while retaining roads, water and land cover.
+        const excludedSourceLayers = new Set([
+            "building",
+            "building_part",
+            "poi",
+            "housenumber"
+        ]);
+
+        style.layers = style.layers.filter(layer => {
+            if (layer.type === "symbol") return false;
+
+            const sourceLayer = String(
+                layer["source-layer"] || ""
+            ).toLowerCase();
+
+            const layerId = String(layer.id || "").toLowerCase();
+
+            if (excludedSourceLayers.has(sourceLayer)) return false;
+
+            if (
+                layerId.includes("building") ||
+                layerId.includes("housenumber") ||
+                layerId.includes("house-number") ||
+                layerId.includes("poi")
+            ) {
+                return false;
+            }
+
+            return true;
+        });
+
+        if (!style.layers.length) {
+            throw new Error("The filtered basemap contains no drawable layers.");
+        }
+
+        // Apply the blue-grey cartographic theme to the existing Liberty style.
+        // Keep the provider's source data and road hierarchy; only adjust paint.
+        style.layers = style.layers.map(layer => {
+            const id = String(layer.id || "").toLowerCase();
+            const sourceLayer = String(layer["source-layer"] || "").toLowerCase();
+            const paint = { ...(layer.paint || {}) };
+
+            if (layer.type === "background") {
+                paint["background-color"] = "#000000";
+            } else if (/(water|waterway|river|canal|lake|ocean)/.test(id + " " + sourceLayer)) {
+                if (layer.type === "fill") paint["fill-color"] = "#087FA5";
+                if (layer.type === "line") paint["line-color"] = "#13B8E6";
+            } else if (/(wood|forest|park|grass|vegetation|scrub)/.test(id + " " + sourceLayer)) {
+                if (layer.type === "fill") paint["fill-color"] = "#559B78";
+                if (layer.type === "line") paint["line-color"] = "#559B78";
+            } else if (/(transportation|road|street|highway)/.test(id + " " + sourceLayer)) {
+                if (layer.type === "line") {
+                    const majorRoad = /(motorway|trunk|primary|major)/.test(id);
+                    paint["line-color"] = majorRoad ? "#A8A8A8" : "#555555";
+                }
+            } else if (/(landcover|landuse|land)/.test(id + " " + sourceLayer)) {
+                if (layer.type === "fill") paint["fill-color"] = "#080808";
+            }
+
+            return { ...layer, paint };
+        });
+
+        const baseLayer = L.maplibreGL({
+            style: style,
+            interactive: false,
+            attributionControl: true
+        });
+
+        baseLayer.addTo(map);
+        map._gisBaseLayer = baseLayer;
+
+        const maplibreMap = baseLayer.getMaplibreMap();
+
+        maplibreMap.once("load", () => {
+            const currentStatus = document.getElementById(statusId);
+            if (currentStatus) {
+                currentStatus.textContent =
+                    "Clean basemap loaded · Roads, water and land · Labels and buildings hidden";
+            }
+        });
+
+        maplibreMap.on("error", event => {
+            console.warn("GIS basemap resource error:", event.error || event);
+        });
+
+        return baseLayer;
+
+    } catch (error) {
+        console.error("GIS basemap initialization failed:", error);
+
+        if (status) {
+            status.textContent =
+                `Basemap unavailable: ${error.message}`;
+        }
+
+        throw error;
+
+    } finally {
+        map._gisBaseLayerLoading = false;
+    }
+}
+function ensureGISMapPanes(map) {
+    const panes = [
+        ["gisDistrictPane", 350],
+        ["gisZonePane", 410],
+        ["gisParcelPane", 420],
+        ["gisDrawingPane", 450]
+    ];
+    panes.forEach(([name, zIndex]) => {
+        if (!map.getPane(name)) map.createPane(name);
+        map.getPane(name).style.zIndex = String(zIndex);
     });
-    light.addTo(map);
-    return light;
+}
+
+// Shared GIS classification palette. Zones use lighter shades; registered
+// parcels use darker companion shades for a clear visual hierarchy.
+const GIS_LAND_TYPE_COLORS = {
+    RESIDENTIAL:  { zone: "#8DBBFF", parcel: "#3B82F6", label: "Residential" },
+    INDUSTRIAL:   { zone: "#FFD08A", parcel: "#F59E0B", label: "Industrial" },
+    COMMERCIAL:   { zone: "#D2B4FF", parcel: "#A855F7", label: "Commercial" },
+    AGRICULTURAL: { zone: "#A7DDB8", parcel: "#16A34A", label: "Agricultural" },
+    PRIVATE:      { zone: "#FFB0BE", parcel: "#E11D48", label: "Private / Government" }
+};
+
+function normalizeGISLandType(value) {
+    const key = String(value || "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+    if (["GOVT", "GOVERNMENT", "GOVERNMENT_LAND", "GOVERNMENT_OWNED"].includes(key)) return "PRIVATE";
+    if (key === "PRIVATE_LAND") return "PRIVATE";
+    if (key === "RESIDENTIAL_LAND") return "RESIDENTIAL";
+    if (key === "INDUSTRIAL_LAND") return "INDUSTRIAL";
+    if (key === "COMMERCIAL_LAND") return "COMMERCIAL";
+    if (key === "AGRICULTURE" || key === "AGRICULTURAL_LAND") return "AGRICULTURAL";
+    if (key === "INSTITUTION" || key === "INSTITUTIONAL_LAND") return "INSTITUTIONAL";
+    return GIS_LAND_TYPE_COLORS[key] ? key : "PRIVATE";
+}
+
+function getGISClassificationColors(value) {
+    return GIS_LAND_TYPE_COLORS[normalizeGISLandType(value)];
+}
+
+function addGISMapLegend(map) {
+    if (map._gisLegendControl) return;
+    const legend = L.control({ position: "bottomright" });
+    legend.onAdd = () => {
+        const div = L.DomUtil.create("div", "gis-map-legend");
+        const officerView = Boolean(identity?.regionId) && String(identity?.role || "").toUpperCase().includes("OFFICER");
+        const visibleTypes = officerView
+            ? ["RESIDENTIAL", "INDUSTRIAL", "COMMERCIAL", "AGRICULTURAL"]
+            : ["RESIDENTIAL", "INDUSTRIAL", "COMMERCIAL", "AGRICULTURAL", "PRIVATE"];
+        const classificationRows = visibleTypes.map(key => {
+            const colors = GIS_LAND_TYPE_COLORS[key];
+            const zoneLabel = key === "PRIVATE" ? "Private / Government zone" : `${colors.label} zone`;
+            return `<div class="gis-legend-classification"><span class="gis-legend-swatch" style="--gis-swatch:${colors.zone}"></span>${zoneLabel}<span class="gis-legend-parcel-dot" style="--gis-swatch:${colors.parcel}"></span><span>parcel</span></div>`;
+        }).join("");
+        const districtRows = officerView
+            ? (identity.regionId === "REGION-01"
+                ? '<div><span class="gis-legend-swatch gis-legend-district gis-legend-district-krishna"></span> Krishna boundary</div>'
+                : '<div><span class="gis-legend-swatch gis-legend-district gis-legend-district-ntr"></span> NTR boundary</div>')
+            : '<div><span class="gis-legend-swatch gis-legend-district gis-legend-district-krishna"></span> Krishna boundary</div><div><span class="gis-legend-swatch gis-legend-district gis-legend-district-ntr"></span> NTR boundary</div>';
+        div.innerHTML = `
+            <div class="gis-map-legend-title">Land classification</div>
+            ${districtRows}
+            ${classificationRows}
+            <small>Zone: lighter tint · Parcel: solid classification colour</small>`;
+        L.DomEvent.disableClickPropagation(div);
+        return div;
+    };
+    legend.addTo(map);
+    map._gisLegendControl = legend;
+}
+
+async function addGISDistrictBoundary(map, regionId = null) {
+    ensureGISMapPanes(map);
+    if (map._gisDistrictBoundaryLayer && map._gisDistrictBoundaryRegionId === (regionId || null)) {
+        map._gisDistrictBoundaryLayer.addTo(map);
+        return true;
+    }
+    if (map._gisDistrictBoundaryLayer) {
+        map.removeLayer(map._gisDistrictBoundaryLayer);
+        map._gisDistrictBoundaryLayer = null;
+    }
+    if (map._gisDistrictBoundaryAttempted && !map._gisDistrictFeatures) return false;
+    map._gisDistrictBoundaryAttempted = true;
+
+    // Add the verified WGS84 district GeoJSON at:
+    // frontend/data/gis/districts.geojson
+    // The layer is deliberately separate from Leaflet.Draw and cannot be edited.
+    try {
+        const response = await fetch("./data/gis/districts.geojson", { cache: "no-cache" });
+        if (!response.ok) return false;
+        const data = map._gisDistrictFeatures
+            ? { type: "FeatureCollection", features: map._gisDistrictFeatures }
+            : await response.json();
+
+map._gisDistrictFeatures =
+    data.type === "FeatureCollection"
+        ? data.features
+        : data.type === "Feature"
+            ? [data]
+            : [{
+                type: "Feature",
+                properties: {},
+                geometry: data
+            }];
+        if (!data || !["Feature", "FeatureCollection", "Polygon", "MultiPolygon"].includes(data.type)) {
+            throw new Error("District boundary file is not valid GeoJSON.");
+        }
+        const assignedLGD = GIS_REGION_LGD[regionId];
+        const visibleDistrictData = assignedLGD
+            ? { type: "FeatureCollection", features: map._gisDistrictFeatures.filter(feature => Number(feature?.properties?.district_lgd) === assignedLGD) }
+            : data;
+        map._gisDistrictBoundaryLayer = L.geoJSON(visibleDistrictData, {
+            pane: "gisDistrictPane",
+            interactive: false,
+            bubblingMouseEvents: false,
+            style: feature => {
+                const lgd = Number(feature?.properties?.district_lgd);
+
+                // Krishna and NTR use distinct boundary colours for easy identification.
+                const colors = lgd === 510
+                    ? { border: "#22D3EE", fill: "#0E7490" }   // Krishna: cyan
+                    : { border: "#F5B942", fill: "#92400E" }; // NTR: amber
+
+                return {
+                    color: colors.border,
+                    weight: 2.8,
+                    opacity: 1,
+                    fillColor: colors.fill,
+                    fillOpacity: 0.18,
+                    dashArray: "7 4",
+                    lineCap: "round",
+                    lineJoin: "round"
+                };
+            },
+            onEachFeature: (feature, layer) => {
+                const name = feature?.properties?.district_name || "District";
+                const featureLGD = Number(feature?.properties?.district_lgd);
+                const districtClass = featureLGD === 510 ? "gis-district-label-krishna" : "gis-district-label-ntr";
+
+                layer.bindTooltip(name, {
+                    permanent: true,
+                    direction: "center",
+                    className: `gis-district-label ${districtClass}`,
+                    opacity: 1
+                });
+            }
+        }).addTo(map);
+        map._gisDistrictBoundaryRegionId = regionId || null;
+        map._gisDistrictBoundaryAttempted = true;
+        return true;
+    } catch (error) {
+        console.warn("Read-only district boundary layer unavailable:", error.message);
+        return false;
+    }
 }
 
 function parseMapGeometry(value) {
@@ -2479,131 +2812,164 @@ async function fetchGISMapData(regionId) {
     return result.data || { zones: [], parcels: [] };
 }
 
-function zonePalette(landType) {
-    const palette = {
-        RESIDENTIAL: { color: "#c56a16", fillColor: "#f6ad55" },
-        COMMERCIAL: { color: "#8b5cf6", fillColor: "#c4b5fd" },
-        INDUSTRIAL: { color: "#64748b", fillColor: "#cbd5e1" },
-        AGRICULTURAL: { color: "#3f7d20", fillColor: "#a3c977" },
-        PRIVATE: { color: "#a85566", fillColor: "#f0a6b5" }
-    };
-    return palette[String(landType || "").toUpperCase()] || { color: "#64748b", fillColor: "#cbd5e1" };
-}
-
-async function fetchGISReferenceData(regionId) {
-    const query = regionId ? `?regionId=${encodeURIComponent(regionId)}` : "";
-    const result = await api(`/gis/reference-data${query}`);
-    return result.data || {};
-}
-
-function addGISReferenceOverlays(map, reference, groups) {
-    const roads = L.featureGroup();
-    const water = L.featureGroup();
-    const districts = L.featureGroup();
-    const roadFeatures = reference.roadsAndWater?.features || [];
-    roadFeatures.forEach(feature => {
-        const tags = feature.properties || {};
-        const isWater = Boolean(tags.waterway || tags.natural === "water" || tags.water);
-        const style = isWater
-            ? { color: "#075985", weight: 2.4, opacity: 0.92, fillColor: "#075985", fillOpacity: 0.48 }
-            : { color: "#343a40", weight: /motorway|trunk|primary/.test(tags.highway || "") ? 2.4 : /secondary|tertiary/.test(tags.highway || "") ? 1.7 : 1.1, opacity: 0.82 };
-        L.geoJSON(feature, { style }).addTo(isWater ? water : roads);
-    });
-    (reference.districts?.features || []).forEach(feature => {
-        const regionId = feature.properties?.regionId;
-        const style = regionId === "REGION-01"
-            ? { color: "#d97706", weight: 2.6, fillColor: "#fdba74", fillOpacity: 0.08 }
-            : { color: "#0284c7", weight: 2.6, fillColor: "#7dd3fc", fillOpacity: 0.08 };
-        L.geoJSON(feature, { style }).bindTooltip(feature.properties?.districtName || "District").addTo(districts);
-    });
-    if (roadFeatures.length && map.attributionControl) map.attributionControl.addAttribution("© OpenStreetMap contributors (ODbL)");
-    roads.addTo(map);
-    water.addTo(map);
-    districts.addTo(map);
-    groups.push(roads, water, districts);
-    return { roadCount: roadFeatures.filter(f => f.properties?.highway).length, waterCount: roadFeatures.filter(f => f.properties?.waterway || f.properties?.natural === "water" || f.properties?.water).length, districtCount: reference.districts?.features?.length || 0, boundaryStatus: reference.status || "BOUNDARIES_NOT_IMPORTED" };
-}
-
 function drawSupervisorGISOverlays(regionId) {
     if (!zoneMap) return Promise.resolve();
-    return Promise.all([fetchGISMapData(regionId), fetchGISReferenceData(regionId)]).then(([data, reference]) => {
+    return fetchGISMapData(regionId).then(async data => {
+        ensureGISMapPanes(zoneMap);
+        await addGISDistrictBoundary(zoneMap);
+
         if (zoneOverlayGroup) zoneMap.removeLayer(zoneOverlayGroup);
         if (zoneParcelOverlayGroup) zoneMap.removeLayer(zoneParcelOverlayGroup);
-        zoneReferenceGroups.forEach(group => zoneMap.removeLayer(group));
-        zoneReferenceGroups = [];
         zoneOverlayGroup = L.featureGroup();
         zoneParcelOverlayGroup = L.featureGroup();
-        const referenceStats = addGISReferenceOverlays(zoneMap, reference, zoneReferenceGroups);
 
-        (data.zones || []).forEach(zone => {
+        (data.zones || []).forEach((zone, index) => {
             if (!zone.geojson) return;
-            const palette = zonePalette(zone.allowedLandType);
+            const colors = getGISClassificationColors(zone.allowedLandType);
+            const color = colors.zone;
             L.geoJSON(zone.geojson, {
+                pane: "gisZonePane",
                 style: {
-                    color: zone.integrityStatus === "OUTSIDE_DISTRICT" || zone.integrityStatus === "INVALID_GEOMETRY" ? "#dc2626" : (zone.status === "ACTIVE" ? palette.color : "#9ca3af"),
-                    weight: 2.5, fillColor: palette.fillColor, fillOpacity: 0.12, dashArray: zone.integrityStatus && zone.integrityStatus !== "WITHIN_DISTRICT" ? "5 4" : null
+                    color,
+                    weight: 3,
+                    opacity: 1,
+                    fillColor: color,
+                    fillOpacity: 0.16,
+                    lineCap: "round",
+                    lineJoin: "round"
                 }
-            }).bindTooltip(`${zone.zoneName} · ${regionLabel(zone.regionId)}${zone.integrityStatus && zone.integrityStatus !== "WITHIN_DISTRICT" ? ` · ${zone.integrityStatus}` : ""}`)
-              .addTo(zoneOverlayGroup);
+            }).bindTooltip(
+                `<strong>${escapeHtml(zone.zoneName || "Active zone")}</strong><br>${escapeHtml(regionLabel(zone.regionId))}<br>${escapeHtml(zone.allowedLandType || "")}`,
+                { sticky: true }
+            ).addTo(zoneOverlayGroup);
         });
+
         (data.parcels || []).forEach(feature => {
-            L.geoJSON(feature, {
-                style: { color: "#2563eb", weight: 1.8, fillColor: "#60a5fa", fillOpacity: 0.20 }
-            }).bindTooltip(`${feature.properties?.landId || "Registered parcel"} · ${feature.properties?.surveyNumber || ""}`)
-              .addTo(zoneParcelOverlayGroup);
+            const layer = L.geoJSON(feature, {
+                pane: "gisParcelPane",
+                style: (() => {
+                    const colors = getGISClassificationColors(feature.properties?.landType);
+                    return { color: colors.zone, weight: 2.2, opacity: 1, fillColor: colors.parcel, fillOpacity: 1, lineCap: "round", lineJoin: "round" };
+                })(),
+                pointToLayer: (_feature, latlng) => L.circleMarker(latlng, {
+                    radius: 7,
+                    color: getGISClassificationColors(feature.properties?.landType).zone,
+                    weight: 2,
+                    fillColor: getGISClassificationColors(feature.properties?.landType).parcel,
+                    fillOpacity: 0.98
+                })
+            });
+            const p = feature.properties || {};
+            layer.bindTooltip(
+                `<strong>${escapeHtml(p.landId || "Registered parcel")}</strong><br>Survey: ${escapeHtml(p.surveyNumber || "â€”")}<br>Zone: ${escapeHtml((data.zones || []).find(z => z.zoneId === p.zoneId)?.zoneName || p.zoneId || "â€”")}<br>Status: ${escapeHtml(p.status || "â€”")}`,
+                { sticky: true }
+            );
+            layer.addTo(zoneParcelOverlayGroup);
         });
+
         zoneOverlayGroup.addTo(zoneMap);
         zoneParcelOverlayGroup.addTo(zoneMap);
-        const all = [
-            ...(reference.districts?.features || []),
-            ...(data.zones || []).map(z => parseMapGeometry(z.geojson)),
-            ...(data.parcels || [])
-        ];
-        fitMapToFeatures(zoneMap, all, regionId === "REGION-02" ? [16.7,80.5] : [16.2,81.0]);
-        if ($("zoneMapStatus")) $("zoneMapStatus").textContent =
-            `${(data.zones || []).length} zone(s), ${(data.parcels || []).length} parcel(s), ${referenceStats.roadCount} OSM road(s), ${referenceStats.waterCount} waterway(s). ${referenceStats.boundaryStatus === "BOUNDARIES_NOT_IMPORTED" ? "District boundary data not imported yet." : `${referenceStats.districtCount} district boundary feature(s) loaded.`}`;
+        addGISMapLegend(zoneMap);
+
+        // Supervisor retains a close overview of both districts; selected region
+        // controls where zone geometry is permitted, not which districts are visible.
+        fitGISMapToRegion(zoneMap, null);
+
+        const counts = data.counts || {};
+        const missing = counts.parcelsWithoutGeometry || 0;
+        if ($("zoneMapStatus")) {
+            $("zoneMapStatus").textContent =
+                `${counts.activeZones ?? (data.zones || []).length} active zone(s) Â· ` +
+                `${counts.visibleParcels ?? (data.parcels || []).length} visible parcel(s)` +
+                (missing ? ` Â· ${missing} parcel(s) need map geometry/coordinates` : "") +
+                (mapHasDistrictBoundary(zoneMap) ? " Â· district boundary locked" : " Â· district boundary data not installed");
+        }
     }).catch(error => {
         console.error("GIS overlay loading failed:", error);
         if ($("zoneMapStatus")) $("zoneMapStatus").textContent = `GIS overlays unavailable: ${error.message}`;
     });
 }
 
+function mapHasDistrictBoundary(map) {
+    return Boolean(map && map._gisDistrictBoundaryLayer);
+}
+
 async function drawParcelGISOverlays(regionId, selectedZoneId = null) {
     if (!parcelMap) return;
     try {
-        const [data, reference] = await Promise.all([fetchGISMapData(regionId), fetchGISReferenceData(regionId)]);
+        const data = await fetchGISMapData(regionId);
         parcelOverlayData = data;
+        ensureGISMapPanes(parcelMap);
+        await addGISDistrictBoundary(parcelMap, identity?.regionId || null);
+
         if (parcelZoneOverlayGroup) parcelMap.removeLayer(parcelZoneOverlayGroup);
         if (parcelExistingOverlayGroup) parcelMap.removeLayer(parcelExistingOverlayGroup);
-        parcelReferenceGroups.forEach(group => parcelMap.removeLayer(group));
-        parcelReferenceGroups = [];
         parcelZoneOverlayGroup = L.featureGroup();
         parcelExistingOverlayGroup = L.featureGroup();
-        const referenceStats = addGISReferenceOverlays(parcelMap, reference, parcelReferenceGroups);
 
-        (data.zones || []).forEach(zone => {
+        // Show every active zone returned for the officer's assigned region.
+        // Selecting a zone highlights it but does not hide neighbouring zones.
+        (data.zones || []).forEach((zone, index) => {
             if (!zone.geojson) return;
-            const palette = zonePalette(zone.allowedLandType);
-            const selected = selectedZoneId && zone.zoneId === selectedZoneId;
+            const colors = getGISClassificationColors(zone.allowedLandType);
+            const selected = Boolean(selectedZoneId && zone.zoneId === selectedZoneId);
             L.geoJSON(zone.geojson, {
-                style: { color: selected ? "#111827" : palette.color, weight: selected ? 4 : 2.1, fillColor: palette.fillColor, fillOpacity: selected ? 0.17 : 0.05, dashArray: selected ? null : "6 4" }
-            }).bindTooltip(`${zone.zoneName} · ${regionLabel(zone.regionId)}`).addTo(parcelZoneOverlayGroup);
+                pane: "gisZonePane",
+                style: {
+                    color: selected ? "#FFFFFF" : colors.zone,
+                    weight: selected ? 4 : 2.5,
+                    opacity: 1,
+                    fillColor: colors.zone,
+                    fillOpacity: selected ? 0.24 : 0.14,
+                    dashArray: selected ? null : "7 4"
+                }
+            }).bindTooltip(
+                `<strong>${escapeHtml(zone.zoneName || "Active zone")}</strong><br>${escapeHtml(regionLabel(zone.regionId))}`,
+                { sticky: true }
+            ).addTo(parcelZoneOverlayGroup);
         });
+
         (data.parcels || []).forEach(feature => {
+            const p = feature.properties || {};
             L.geoJSON(feature, {
-                style: { color: "#2563eb", weight: 2, fillColor: "#60a5fa", fillOpacity: 0.22 }
-            }).bindTooltip(`${feature.properties?.landId || "Parcel"} · ${feature.properties?.surveyNumber || ""}`)
-              .addTo(parcelExistingOverlayGroup);
+                pane: "gisParcelPane",
+                style: (() => {
+                    const colors = getGISClassificationColors(p.landType);
+                    return { color: colors.zone, weight: 2.4, fillColor: colors.parcel, fillOpacity: 1 };
+                })(),
+                pointToLayer: (_feature, latlng) => {
+                    const colors = getGISClassificationColors(p.landType);
+                    return L.circleMarker(latlng, { radius: 7, color: colors.zone, weight: 2, fillColor: colors.parcel, fillOpacity: 1 });
+                }
+            }).bindTooltip(
+                `<strong>${escapeHtml(p.landId || "Registered parcel")}</strong><br>Survey: ${escapeHtml(p.surveyNumber || "â€”")}<br>Status: ${escapeHtml(p.status || "â€”")}`,
+                { sticky: true }
+            ).addTo(parcelExistingOverlayGroup);
         });
+
         parcelZoneOverlayGroup.addTo(parcelMap);
         parcelExistingOverlayGroup.addTo(parcelMap);
+        addGISMapLegend(parcelMap);
+
         const selectedZone = (data.zones || []).find(z => z.zoneId === selectedZoneId);
         const features = selectedZone
-            ? [...(reference.districts?.features || []), parseMapGeometry(selectedZone.geojson), ...(data.parcels || []).filter(f => f.properties?.zoneId === selectedZoneId)]
-            : [...(reference.districts?.features || []), ...(data.zones || []).map(z => parseMapGeometry(z.geojson)), ...(data.parcels || [])];
-        fitMapToFeatures(parcelMap, features, regionId === "REGION-02" ? [16.7,80.5] : [16.2,81.0]);
-        if ($("parcelMapStatus")) $("parcelMapStatus").textContent =
-            `${(data.zones || []).length} zone(s), ${(data.parcels || []).length} parcel(s), ${referenceStats.roadCount} OSM road(s), ${referenceStats.waterCount} waterway(s). ${referenceStats.boundaryStatus === "BOUNDARIES_NOT_IMPORTED" ? "District boundary data not imported yet." : "District boundaries loaded."}`;
+            ? [parseMapGeometry(selectedZone.geojson)]
+            : [...(data.zones || []).map(z => parseMapGeometry(z.geojson))];
+        if (selectedZoneId && selectedZone) {
+            fitMapToFeatures(parcelMap, features, [16.45, 80.65]);
+        } else {
+            fitGISMapToRegion(parcelMap, identity?.regionId || null);
+        }
+
+        const counts = data.counts || {};
+        const missing = counts.parcelsWithoutGeometry || 0;
+        if ($("parcelMapStatus")) {
+            $("parcelMapStatus").textContent =
+                `${counts.activeZones ?? (data.zones || []).length} active zone(s) Â· ` +
+                `${counts.visibleParcels ?? (data.parcels || []).length} visible parcel(s)` +
+                (missing ? ` Â· ${missing} parcel(s) need map geometry/coordinates` : "") +
+                (mapHasDistrictBoundary(parcelMap) ? " Â· district boundary locked" : " Â· district boundary data not installed");
+        }
     } catch (error) {
         console.error("Parcel GIS overlays failed:", error);
         if ($("parcelMapStatus")) $("parcelMapStatus").textContent = `Map overlays unavailable: ${error.message}`;
@@ -2616,7 +2982,7 @@ function populateParcelZoneSelect(zones) {
     const current = select.value;
     const allowed = zones.filter(z => z.status === "ACTIVE");
     select.innerHTML = '<option value="">Select an available zone</option>' +
-        allowed.map(z => `<option value="${escapeHtml(z.zoneId)}" data-name="${escapeHtml(z.zoneName)}" data-region="${escapeHtml(z.regionId)}" data-land-type="${escapeHtml(z.allowedLandType)}">${escapeHtml(z.zoneName)} · ${escapeHtml(regionLabel(z.regionId))} · ${escapeHtml(z.allowedLandType)}</option>`).join("");
+        allowed.map(z => `<option value="${escapeHtml(z.zoneId)}" data-name="${escapeHtml(z.zoneName)}" data-region="${escapeHtml(z.regionId)}" data-land-type="${escapeHtml(z.allowedLandType)}">${escapeHtml(z.zoneName)} Â· ${escapeHtml(regionLabel(z.regionId))} Â· ${escapeHtml(z.allowedLandType)}</option>`).join("");
     if (allowed.some(z => z.zoneId === current)) select.value = current;
     select.onchange = () => {
         const option = select.selectedOptions[0];
@@ -2657,8 +3023,23 @@ function initializeParcelMap() {
         return;
     }
 
-    parcelMap = L.map("parcelMap", { preferCanvas: true }).setView(GIS_MAP_CENTER, GIS_MAP_ZOOM);
+    parcelMap = L.map("parcelMap", { preferCanvas: true, zoomControl: true }).setView(GIS_MAP_CENTER, GIS_MAP_ZOOM);
+    applyGISProjectMapLock(parcelMap, identity?.regionId || null);
+    // The registration panel can be revealed after the map is initialized.
+    // Observe its actual rendered size so Region-01 and Region-02 receive
+    // identical full-width Leaflet layout instead of a stale half-width canvas.
+    if (typeof ResizeObserver !== "undefined" && !parcelMap._gisResizeObserver) {
+        const mapElement = document.getElementById("parcelMap");
+        if (mapElement) {
+            parcelMap._gisResizeObserver = new ResizeObserver(() => {
+                parcelMap.invalidateSize({ pan: false });
+            });
+            parcelMap._gisResizeObserver.observe(mapElement);
+        }
+    }
+    ensureGISMapPanes(parcelMap);
     addGISBaseLayer(parcelMap, "parcelMapStatus");
+    addGISDistrictBoundary(parcelMap, identity?.regionId || null);
 
     parcelDrawnItems = new L.FeatureGroup();
     parcelMap.addLayer(parcelDrawnItems);
@@ -2668,7 +3049,7 @@ function initializeParcelMap() {
             polygon: {
                 allowIntersection: false,
                 showArea: true,
-                shapeOptions: { color: "#1769aa", weight: 3, fillOpacity: 0.18 }
+                shapeOptions: { pane: "gisDrawingPane", color: "#1769aa", weight: 3, fillOpacity: 0.18 }
             },
             rectangle: false, circle: false, circlemarker: false,
             marker: false, polyline: false
@@ -2729,15 +3110,15 @@ function updateParcelGeometry() {
     } else {
         $("gisCalculatedArea").textContent = "Pending server calculation";
     }
-    $("parcelMapStatus").textContent = "Parcel boundary drawn — spatial validation required before registration";
+    $("parcelMapStatus").textContent = "Parcel boundary drawn â€” spatial validation required before registration";
 }
 
 function clearParcelGeometry() {
     parcelGeoJSON = null;
     if ($("registerParcelGeoJSON")) $("registerParcelGeoJSON").value = "";
-    if ($("gisCalculatedArea")) $("gisCalculatedArea").textContent = "—";
-    if ($("gisCentroidLat")) $("gisCentroidLat").textContent = "—";
-    if ($("gisCentroidLng")) $("gisCentroidLng").textContent = "—";
+    if ($("gisCalculatedArea")) $("gisCalculatedArea").textContent = "â€”";
+    if ($("gisCentroidLat")) $("gisCentroidLat").textContent = "â€”";
+    if ($("gisCentroidLng")) $("gisCentroidLng").textContent = "â€”";
     if ($("registerParcelArea")) $("registerParcelArea").value = "";
     if ($("registerLatitude")) $("registerLatitude").value = "";
     if ($("registerLongitude")) $("registerLongitude").value = "";
@@ -3000,7 +3381,7 @@ async function openAllocation() {
                             citizen.userId
                         )}
 
-                        ·
+                        Â·
 
                         ${escapeHtml(
                             citizen.name
@@ -3345,7 +3726,7 @@ function populateBuyerSelect(list) {
                             citizen.userId
                         )}
 
-                        ·
+                        Â·
 
                         ${escapeHtml(
                             citizen.name
@@ -6375,13 +6756,13 @@ async function verifyDocumentIntegrity(
 
         if (result.verified === true) {
             resultElement.textContent =
-                "✓ Verified — IPFS and blockchain records match.";
+                "âœ“ Verified â€” IPFS and blockchain records match.";
 
             resultElement.classList.add("success");
 
         } else {
             resultElement.textContent =
-                `✗ Failed — ${result.message || "Integrity verification failed."}`;
+                `âœ— Failed â€” ${result.message || "Integrity verification failed."}`;
 
             resultElement.classList.add("error");
         }
@@ -6393,7 +6774,7 @@ async function verifyDocumentIntegrity(
         );
 
         resultElement.textContent =
-            `✗ Failed — ${error.message || "Unable to verify document."}`;
+            `âœ— Failed â€” ${error.message || "Unable to verify document."}`;
 
         resultElement.classList.add("error");
 
@@ -6689,7 +7070,7 @@ function renderHistoryEvent(
                                 `${
                                     event.previousOwnerId ||
                                     "GOVERNMENT"
-                                } → ${
+                                } â†’ ${
                                     event.newOwnerId ||
                                     "GOVERNMENT"
                                 }`
@@ -6709,7 +7090,7 @@ function renderHistoryEvent(
                                 "Area",
                                 `${
                                     event.previousArea
-                                } → ${
+                                } â†’ ${
                                     event.newArea
                                 }`
                             )
@@ -6727,7 +7108,7 @@ function renderHistoryEvent(
                                 `${
                                     event.previousLandUse ||
                                     "-"
-                                } → ${
+                                } â†’ ${
                                     event.newLandUse ||
                                     "-"
                                 }`
@@ -6746,7 +7127,7 @@ function renderHistoryEvent(
                                 `${
                                     event.previousLandType ||
                                     "-"
-                                } → ${
+                                } â†’ ${
                                     event.newLandType ||
                                     "-"
                                 }`
@@ -8292,13 +8673,13 @@ function renderAuditEvent(event) {
         event.entityId
     ]
         .filter(Boolean)
-        .join(" · ");
+        .join(" Â· ");
 
     const summary =
         reason ||
         (
             entitySummary
-                ? `${event.action || "Activity"} — ${entitySummary}`
+                ? `${event.action || "Activity"} â€” ${entitySummary}`
                 : event.action || "Administrative system activity."
         );
 
@@ -9723,6 +10104,9 @@ window.logoutApplication =
 window.connectWallet =
     connectWallet;
 window.loadZoneManagement = loadZoneManagement;
+window.viewGISZone = viewGISZone;
+window.editGISZone = editGISZone;
+window.deactivateGISZone = deactivateGISZone;
 
 // =========================================================
 // SUPERVISOR USER MANAGEMENT
@@ -9730,11 +10114,12 @@ window.loadZoneManagement = loadZoneManagement;
 
 
 /* =========================================================
-   GIS ZONE MANAGEMENT — SUPERVISOR
+   GIS ZONE MANAGEMENT â€” SUPERVISOR
    ========================================================= */
 let zoneMap = null;
 let zoneDrawnItems = null;
 let zoneGeoJSON = null;
+let editingGISZoneId = null;
 
 function initializeZoneMap() {
     const el = $("zoneMap");
@@ -9746,13 +10131,14 @@ function initializeZoneMap() {
         setTimeout(() => zoneMap.invalidateSize(), 120);
         return;
     }
-    zoneMap = L.map("zoneMap", { preferCanvas: true }).setView(GIS_MAP_CENTER, GIS_MAP_ZOOM);
+    zoneMap = L.map("zoneMap", { preferCanvas: true, zoomControl: true }).setView(GIS_MAP_CENTER, GIS_MAP_ZOOM);
+    ensureGISMapPanes(zoneMap);
     addGISBaseLayer(zoneMap, "zoneMapStatus");
     zoneDrawnItems = new L.FeatureGroup();
     zoneMap.addLayer(zoneDrawnItems);
     zoneMap.addControl(new L.Control.Draw({
         draw: {
-            polygon: { allowIntersection: false, showArea: true, shapeOptions: { color: "#0f766e", weight: 3, fillOpacity: 0.12 } },
+            polygon: { allowIntersection: false, showArea: true, shapeOptions: { pane: "gisDrawingPane", color: "#0f766e", weight: 3, fillOpacity: 0.12 } },
             rectangle: false, circle: false, circlemarker: false, marker: false, polyline: false
         },
         edit: { featureGroup: zoneDrawnItems, remove: true }
@@ -9772,26 +10158,49 @@ function initializeZoneMap() {
 }
 
 function updateZoneGeometry() {
-    if (!zoneDrawnItems || !zoneDrawnItems.getLayers().length) return clearZoneGeometry();
+    if (!zoneDrawnItems || !zoneDrawnItems.getLayers().length) {
+        return clearZoneGeometry();
+    }
+
     zoneGeoJSON = zoneDrawnItems.getLayers()[0].toGeoJSON();
     $("zoneGeoJSON").value = JSON.stringify(zoneGeoJSON);
+
     if (typeof turf !== "undefined") {
-        const area = turf.area(zoneGeoJSON);
+        const areaSqm = turf.area(zoneGeoJSON);
         const [lng, lat] = turf.centroid(zoneGeoJSON).geometry.coordinates;
         const unit = $("zoneAreaUnit")?.value || "SQ_FT";
-        $("zoneCalculatedArea").textContent = formatGISArea(area, unit);
+
+        $("zoneCalculatedArea").textContent =
+            formatGISArea(areaSqm, unit);
+
         $("zoneCenterLat").textContent = lat.toFixed(7);
         $("zoneCenterLng").textContent = lng.toFixed(7);
+
+        const maxZoneArea = Number($("zoneMaxArea")?.value);
+        const conversionFactor = GIS_AREA_TO_SQM[unit];
+
+        if (
+            Number.isFinite(maxZoneArea) &&
+            maxZoneArea > 0 &&
+            conversionFactor &&
+            areaSqm > maxZoneArea * conversionFactor
+        ) {
+            $("zoneMapStatus").textContent =
+                "WARNING: Drawn zone exceeds the configured maximum area.";
+            return;
+        }
     }
-    $("zoneMapStatus").textContent = "Zone boundary drawn — ready to create";
+
+    $("zoneMapStatus").textContent =
+        "Zone boundary drawn — ready to create";
 }
 
 function clearZoneGeometry() {
     zoneGeoJSON = null;
     if ($("zoneGeoJSON")) $("zoneGeoJSON").value = "";
-    if ($("zoneCalculatedArea")) $("zoneCalculatedArea").textContent = "—";
-    if ($("zoneCenterLat")) $("zoneCenterLat").textContent = "—";
-    if ($("zoneCenterLng")) $("zoneCenterLng").textContent = "—";
+    if ($("zoneCalculatedArea")) $("zoneCalculatedArea").textContent = "â€”";
+    if ($("zoneCenterLat")) $("zoneCenterLat").textContent = "â€”";
+    if ($("zoneCenterLng")) $("zoneCenterLng").textContent = "â€”";
     if ($("zoneMapStatus")) $("zoneMapStatus").textContent = "Draw a polygon to define the zone";
 }
 
@@ -9800,94 +10209,372 @@ function clearZoneMap() {
     clearZoneGeometry();
 }
 
+
 async function loadZoneManagement() {
     const container = $("zoneTableContainer");
+
     if (!container) return;
-    container.innerHTML = '<div class="empty"><h3>Loading zones...</h3></div>';
+
+    container.innerHTML =
+        '<div class="empty"><h3>Loading zones...</h3></div>';
+
     try {
         const [regionResult, zoneResult] = await Promise.all([
             api("/users/regions"),
             api("/gis/zones")
         ]);
+
         const regions = extractArray(regionResult);
         const zones = extractArray(zoneResult);
+
         cachedGISZones = zones;
+
         const regionSelect = $("zoneRegionId");
+
         if (regionSelect) {
-            const choices = regions.length ? regions : [
-                { regionId: "REGION-01", name: "Krishna" },
-                { regionId: "REGION-02", name: "NTR" }
-            ];
-            regionSelect.innerHTML = '<option value="">Select district</option>' +
-                choices.map(r => `<option value="${escapeHtml(r.regionId || r.id)}">${escapeHtml(r.name || r.regionName || r.regionId || r.id)}</option>`).join("");
+            const choices = regions.length
+                ? regions
+                : [
+                    { regionId: "REGION-01", name: "Krishna" },
+                    { regionId: "REGION-02", name: "NTR" }
+                ];
+
+            regionSelect.innerHTML =
+                '<option value="">Select district</option>' +
+                choices.map(region =>
+                    `<option value="${escapeHtml(region.regionId || region.id)}">${escapeHtml(region.name || region.regionName || region.regionId || region.id)}</option>`
+                ).join("");
+
             if (identity?.regionId) {
                 regionSelect.value = identity.regionId;
                 regionSelect.disabled = true;
             } else {
                 regionSelect.disabled = false;
+
                 if (!regionSelect.value && choices.length) {
-                    regionSelect.value = choices[0].regionId || choices[0].id;
+                    regionSelect.value =
+                        choices[0].regionId || choices[0].id;
                 }
             }
         }
+
         if (!zones.length) {
-            container.innerHTML = '<div class="empty"><h3>No zones created</h3><p>Create the first region zone using the form above.</p></div>';
+            container.innerHTML =
+                '<div class="empty"><h3>No zones created</h3><p>Create the first region zone using the form above.</p></div>';
         } else {
-            container.innerHTML = `<div class="supervisor-user-table-wrap"><table class="supervisor-user-table">
-                <thead><tr><th>Zone</th><th>District</th><th>Land type</th><th>Lease policy</th><th>Status</th><th>Geometry</th></tr></thead>
-                <tbody>${zones.map(z => `<tr>
-                    <td><strong>${escapeHtml(z.zoneName)}</strong><br><small>${escapeHtml(z.zoneId)}</small></td>
-                    <td>${escapeHtml(regionLabel(z.regionId))}</td>
-                    <td>${escapeHtml(z.allowedLandType)}</td>
-                    <td><span class="status-pill">${escapeHtml(z.leasePolicy)}</span></td>
-                    <td>${escapeHtml(z.status)}</td>
-                    <td>v${escapeHtml(z.geometryVersion || 1)} · ${escapeHtml(String(z.geometryHash || "").slice(0,12))}…</td>
-                </tr>`).join("")}</tbody></table></div>`;
+            container.innerHTML = `
+                <div class="supervisor-user-table-wrap">
+                    <table class="supervisor-user-table">
+                        <thead>
+                            <tr>
+                                <th>Zone</th>
+                                <th>District</th>
+                                <th>Land type</th>
+                                <th>Lease policy</th>
+                                <th>Actual Zone Area</th>
+                                <th>Maximum Zone Area</th>
+                                <th>Maximum Parcel Area</th>
+                                <th>Status</th>
+                                <th>Geometry</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${zones.map(zone => `
+                                <tr>
+                                    <td>
+                                        <strong>${escapeHtml(zone.zoneName)}</strong>
+                                        <br>
+                                        <small>${escapeHtml(zone.zoneId)}</small>
+                                    </td>
+                                    <td>${escapeHtml(regionLabel(zone.regionId))}</td>
+                                    <td>${escapeHtml(zone.allowedLandType)}</td>
+                                    <td>
+                                        <span class="status-pill">
+                                            ${escapeHtml(zone.leasePolicy)}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        ${Number(zone.actualAreaSqm) > 0
+                                            ? escapeHtml(formatGISArea(Number(zone.actualAreaSqm), "ACRE"))
+                                            : "Unavailable"}
+                                    </td>
+                                    <td>
+                                        ${Number(zone.maxZoneAreaSqm) > 0
+                                            ? escapeHtml(formatGISArea(Number(zone.maxZoneAreaSqm), "ACRE"))
+                                            : "Not configured"}
+                                    </td>
+                                    <td>
+                                        ${Number(zone.maxParcelAreaSqm) > 0
+                                            ? escapeHtml(formatGISArea(Number(zone.maxParcelAreaSqm), "ACRE"))
+                                            : "Not configured"}
+                                    </td>
+                                    <td>${escapeHtml(zone.status)}</td>
+                                    <td>
+                                        v${escapeHtml(zone.geometryVersion || 1)}
+                                        · ${escapeHtml(String(zone.geometryHash || "").slice(0, 12))}…
+                                    </td>
+                                    <td>
+                                        <button class="btn secondary" type="button" onclick="viewGISZone('${escapeHtml(zone.zoneId)}')">View</button>
+                                        ${zone.status === "ACTIVE" ? `<button class="btn secondary" type="button" onclick="editGISZone('${escapeHtml(zone.zoneId)}')">Edit</button>` : ""}
+                                        ${zone.status === "ACTIVE" ? `<button class="btn danger" type="button" onclick="deactivateGISZone('${escapeHtml(zone.zoneId)}')">Deactivate</button>` : ""}
+                                    </td>
+                                </tr>
+                            `).join("")}
+                        </tbody>
+                    </table>
+                </div>
+            `;
         }
+
         initializeZoneMap();
-        if (zoneMap) await drawSupervisorGISOverlays(regionSelect?.value || null);
+
+        if (zoneMap) {
+            const selectedRegionId =
+                $("zoneRegionId")?.value || null;
+
+            await drawSupervisorGISOverlays(selectedRegionId);
+        }
+
     } catch (error) {
-        container.innerHTML = `<div class="empty"><h3>Unable to load zones</h3><p>${escapeHtml(error.message)}</p></div>`;
+        container.innerHTML = `
+            <div class="empty">
+                <h3>Unable to load zones</h3>
+                <p>${escapeHtml(error.message)}</p>
+            </div>
+        `;
     }
+}
+
+
+
+function viewGISZone(zoneId) {
+    const zone = cachedGISZones.find(item => item.zoneId === zoneId);
+    if (!zone) return notify("Zone record is no longer available. Refresh the register.", "error");
+    initializeZoneMap();
+    if (!zoneMap || !zoneDrawnItems) return;
+    zoneDrawnItems.clearLayers();
+    const layer = L.geoJSON(zone.geojson).getLayers()[0];
+    if (!layer) return notify("This zone has invalid stored geometry.", "error");
+    layer.setStyle?.({ color: "#0f766e", weight: 3, fillOpacity: 0.18 });
+    zoneDrawnItems.addLayer(layer);
+    zoneGeoJSON = layer.toGeoJSON();
+    $("zoneGeoJSON").value = JSON.stringify(zoneGeoJSON);
+    updateZoneGeometry();
+    const bounds = layer.getBounds?.();
+    if (bounds?.isValid()) zoneMap.fitBounds(bounds, { padding: [24, 24], maxZoom: 16 });
+    $("zoneMapStatus").textContent = `Viewing ${zone.zoneName} — use Edit to modify it`;
+    $("zoneMap")?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function editGISZone(zoneId) {
+    const zone = cachedGISZones.find(item => item.zoneId === zoneId);
+    if (!zone || zone.status !== "ACTIVE") return notify("Only active zones can be edited.", "error");
+    initializeZoneMap();
+    if (!zoneMap || !zoneDrawnItems) return notify("Zone map is unavailable.", "error");
+
+    editingGISZoneId = zone.zoneId;
+    $("zoneRegionId").value = zone.regionId;
+    $("zoneRegionId").disabled = true;
+    $("zoneName").value = zone.zoneName || "";
+    $("zoneAllowedLandType").value = zone.allowedLandType || "";
+    $("zoneLeasePolicy").value = zone.leasePolicy || "ALLOWED";
+    $("zoneAreaUnit").value = "ACRE";
+    $("zoneMaxArea").value = (Number(zone.maxZoneAreaSqm) / GIS_AREA_TO_SQM.ACRE).toFixed(4).replace(/\.?0+$/, "");
+    $("zoneMaxParcelArea").value = (Number(zone.maxParcelAreaSqm) / GIS_AREA_TO_SQM.ACRE).toFixed(4).replace(/\.?0+$/, "");
+
+    zoneDrawnItems.clearLayers();
+    const layer = L.geoJSON(zone.geojson).getLayers()[0];
+    if (!layer) return notify("This zone has invalid stored geometry.", "error");
+    layer.setStyle?.({ color: "#0f766e", weight: 3, fillOpacity: 0.18 });
+    zoneDrawnItems.addLayer(layer);
+    updateZoneGeometry();
+    const bounds = layer.getBounds?.();
+    if (bounds?.isValid()) zoneMap.fitBounds(bounds, { padding: [24, 24], maxZoom: 16 });
+
+    const button = $("createZoneButton");
+    if (button) button.textContent = "Save Zone Changes";
+    $("zoneMapStatus").textContent = `Editing ${zone.zoneName} — adjust its boundary or settings, then save`;
+    $("zoneCreateForm")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function deactivateGISZone(zoneId) {
+    const zone = cachedGISZones.find(item => item.zoneId === zoneId);
+    if (!zone) return notify("Zone record is no longer available. Refresh the register.", "error");
+    if (!confirm(`Deactivate zone “${zone.zoneName}”? This retains its database record and audit history. Zones with linked parcels or leases cannot be deactivated.`)) return;
+    try {
+        await api(`/gis/zones/${encodeURIComponent(zoneId)}`, { method: "DELETE" });
+        notify(`Zone ${zone.zoneName} was deactivated. Its record was retained.`, "success");
+        await loadZoneManagement();
+    } catch (error) {
+        notify(error.message, "error");
+    }
+}
+
+function resetGISZoneEditor() {
+    editingGISZoneId = null;
+    const region = $("zoneRegionId");
+    if (region) region.disabled = Boolean(identity?.regionId);
+    const button = $("createZoneButton");
+    if (button) button.textContent = "Create GIS Zone";
+    clearZoneMap();
 }
 
 async function submitZoneCreation(event) {
     event.preventDefault();
-    const geojson = $("zoneGeoJSON").value;
+
+    const geojson = $("zoneGeoJSON")?.value;
+
     if (!geojson) {
         notify("Draw the zone boundary on the map first.", "error");
         return;
     }
-    const payload = {
-        regionId: $("zoneRegionId").value,
-        zoneName: $("zoneName").value.trim(),
-        allowedLandType: $("zoneAllowedLandType").value,
-        leasePolicy: $("zoneLeasePolicy").value,
-        geojson
-    };
-    if (!payload.regionId || !payload.zoneName) {
+
+    const regionId = $("zoneRegionId")?.value;
+    const zoneName = $("zoneName")?.value.trim();
+    const allowedLandType = $("zoneAllowedLandType")?.value;
+    const leasePolicy = $("zoneLeasePolicy")?.value;
+
+    const maxZoneArea = Number($("zoneMaxArea")?.value);
+    const maxParcelArea = Number($("zoneMaxParcelArea")?.value);
+    const areaUnit = $("zoneAreaUnit")?.value || "SQ_FT";
+
+    if (!regionId || !zoneName) {
         notify("Select a district and enter a zone name.", "error");
         return;
     }
-    const button = $("createZoneButton");
-    button.disabled = true;
+
+    if (
+        !Number.isFinite(maxZoneArea) ||
+        !Number.isFinite(maxParcelArea) ||
+        maxZoneArea <= 0 ||
+        maxParcelArea <= 0
+    ) {
+        notify("Enter valid maximum zone and parcel areas.", "error");
+        return;
+    }
+
+    const conversionFactor = GIS_AREA_TO_SQM[areaUnit];
+
+    if (!conversionFactor) {
+        notify("Invalid area unit selected.", "error");
+        return;
+    }
+
+    const maxZoneAreaSqm = maxZoneArea * conversionFactor;
+    const maxParcelAreaSqm = maxParcelArea * conversionFactor;
+
+    if (maxParcelAreaSqm > maxZoneAreaSqm) {
+        notify("Maximum parcel area cannot exceed maximum zone area.", "error");
+        return;
+    }
+
+
+    // -----------------------------------------
+    // ACTUAL DRAWN ZONE AREA VALIDATION
+    // -----------------------------------------
+
+    let drawnZoneAreaSqm;
+
     try {
-        const result = await api("/gis/zones", { method: "POST", body: JSON.stringify(payload) });
+        const parsedGeometry = JSON.parse(geojson);
+
+        if (typeof turf === "undefined") {
+            throw new Error("Turf geometry library is unavailable.");
+        }
+
+        drawnZoneAreaSqm = turf.area(parsedGeometry);
+
+        // Early client-side feedback: a supervisor's new/edited zone must fit
+        // entirely inside the district selected in the form. The backend repeats
+        // this check and remains authoritative.
+        const selectedLGD = GIS_REGION_LGD[regionId];
+        const districtFeature = zoneMap?._gisDistrictFeatures?.find(
+            feature => Number(feature?.properties?.district_lgd) === selectedLGD
+        );
+        if (!districtFeature) {
+            throw new Error("The selected district boundary is unavailable. Reload the map before saving.");
+        }
+        if (!turf.booleanWithin(parsedGeometry, districtFeature)) {
+            throw new Error("Zone boundary must be completely inside the selected district.");
+        }
+
+    } catch (error) {
+        notify(
+            error.message || "Unable to calculate the drawn zone area.",
+            "error"
+        );
+        return;
+    }
+
+    if (
+        !Number.isFinite(drawnZoneAreaSqm) ||
+        drawnZoneAreaSqm <= 0
+    ) {
+        notify("Drawn zone has an invalid area.", "error");
+        return;
+    }
+
+    if (drawnZoneAreaSqm > maxZoneAreaSqm) {
+        notify(
+            "Drawn zone exceeds the configured maximum zone area.",
+            "error"
+        );
+        return;
+    }
+
+    const button = $("createZoneButton");
+
+    if (!button) {
+        notify("Create zone button was not found.", "error");
+        return;
+    }
+
+    const payload = {
+        regionId,
+        zoneName,
+        allowedLandType,
+        leasePolicy,
+        maxZoneAreaSqm,
+        maxParcelAreaSqm,
+        geojson
+    };
+
+    button.disabled = true;
+
+    try {
+        const wasEditing = Boolean(editingGISZoneId);
+        const endpoint = wasEditing
+            ? `/gis/zones/${encodeURIComponent(editingGISZoneId)}`
+            : "/gis/zones";
+        const result = await api(endpoint, {
+            method: wasEditing ? "PATCH" : "POST",
+            body: JSON.stringify(payload)
+        });
+
         const zone = extractData(result);
-        notify(`Zone ${zone?.zoneName || payload.zoneName} created successfully.`, "success");
-        $("zoneCreateForm").reset();
-        clearZoneMap();
-        cachedGISZones = [];
+        notify(
+            wasEditing
+                ? `Zone ${zone?.zoneName || zoneName} updated successfully.`
+                : `Zone ${zone?.zoneName || zoneName} created successfully.`,
+            "success"
+        );
+
+        $("zoneCreateForm")?.reset();
+        resetGISZoneEditor();
         await loadZoneManagement();
+
     } catch (error) {
         notify(error.message, "error");
+
     } finally {
         button.disabled = false;
     }
 }
 
+
 // =========================================================
-// LEASE MANAGEMENT — SUPERVISORY AUTHORITY
+// LEASE MANAGEMENT â€” SUPERVISORY AUTHORITY
 // =========================================================
 
 
@@ -9909,9 +10596,9 @@ async function loadLeaseFormOptions() {
         ).join("");
         if (rows.some(row => valueFn(row) === previous)) select.value = previous;
     };
-    fill("leaseLandId", "Select registered land", lands.filter(l => l.zoneId && ["AVAILABLE","ALLOCATED"].includes(String(l.status || "").toUpperCase())), l => l.landId, l => `${l.landId} · ${l.surveyNumber || ""}`);
-    fill("leaseZoneId", "Select active lease-enabled zone", zones, z => z.zoneId, z => `${z.zoneName} · ${regionLabel(z.regionId)}`);
-    fill("leaseLesseeId", "Select active citizen", citizens, c => c.userId, c => `${c.userId} · ${c.name || "Citizen"}`);
+    fill("leaseLandId", "Select registered land", lands.filter(l => l.zoneId && ["AVAILABLE","ALLOCATED"].includes(String(l.status || "").toUpperCase())), l => l.landId, l => `${l.landId} Â· ${l.surveyNumber || ""}`);
+    fill("leaseZoneId", "Select active lease-enabled zone", zones, z => z.zoneId, z => `${z.zoneName} Â· ${regionLabel(z.regionId)}`);
+    fill("leaseLesseeId", "Select active citizen", citizens, c => c.userId, c => `${c.userId} Â· ${c.name || "Citizen"}`);
 }
 
 async function loadLeaseManagement() {
@@ -10347,5 +11034,6 @@ document.addEventListener("DOMContentLoaded", () => {
     $("zoneAreaUnit")?.addEventListener("change", updateZoneGeometry);
     $("leaseCreateForm")?.addEventListener("submit", submitLeaseCreation);
     $("zoneCreateForm")?.addEventListener("submit", submitZoneCreation);
-    $("resetZoneForm")?.addEventListener("click", () => setTimeout(clearZoneMap, 0));
+    $("resetZoneForm")?.addEventListener("click", () => setTimeout(resetGISZoneEditor, 0));
 });
+
